@@ -429,7 +429,7 @@ export default function DocumentViewer({
             <Crop size={16} />
           </button>}
           <span className="mx-1 h-5 w-px bg-slate-200" />
-          {showGlobalFieldToggle && !!globalFields?.length && <button type="button" aria-label="ซ่อนกรอบ Global อื่น" aria-pressed={!showFieldLabels} title={showFieldLabels ? "ซ่อนชื่อ Field ทั้งหมด โดยยังแสดงกรอบ" : "แสดงชื่อ Field ทั้งหมด"} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" onClick={()=>setShowFieldLabels(v=>!v)}><ScanLine size={16}/>ซ่อนกรอบ Global อื่น</button>}
+          {showGlobalFieldToggle && !!globalFields?.length && <button type="button" aria-label="แสดงชื่อ Field" aria-pressed={showFieldLabels} title={showFieldLabels ? "ซ่อนชื่อ Field ทั้งหมด โดยยังแสดงกรอบ" : "แสดงชื่อ Field ทั้งหมด"} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" onClick={()=>setShowFieldLabels(v=>!v)}><ScanLine size={16}/>{showFieldLabels ? "ซ่อนชื่อ Field" : "แสดงชื่อ Field"}</button>}
           {!!boxes.length && <button
             type="button"
             aria-label={reviewMode ? "แสดงกรอบ DET ทั้งหมด" : showBoxes ? t("Hide OCR boxes") : t("Show OCR boxes")}
