@@ -20,7 +20,11 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
   // Cache at display resolution, bounded for large scans. Translation is
   // deliberately absent from dependencies: dragging reuses scene + hit maps.
   const ratio=Math.min(scale*(window.devicePixelRatio||1),2,8192/bounds.width,8192/bounds.height,Math.sqrt(4_000_000/(bounds.width*bounds.height)));
-  node.cache({pixelRatio:ratio,hitCanvasPixelRatio:ratio});
+  // Konva sizes the bitmap as (bounds * ratio) and the browser truncates that to whole pixels,
+  // so without slack the last fraction of a pixel is cut off: the right-most (or bottom-most)
+  // outline vanished whenever hidden names left the outlines as the outer bound. Two bitmap
+  // pixels of margin on every side keep every stroke inside at any zoom.
+  node.cache({pixelRatio:ratio,hitCanvasPixelRatio:ratio,offset:Math.ceil(2/ratio)});
   return()=>{node.clearCache();};
  },[fields,scale,showFields,showLabels,interactive]);
  return <Layer name="fixed-review-fields"><Group ref={group} x={x} y={y} scaleX={scale} scaleY={scale}>
