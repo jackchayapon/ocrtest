@@ -16,6 +16,7 @@ from app.services.character_statistics import (
     character_identity,
     character_statistics,
 )
+from app.services.evaluation_snapshot import document_texts, field_prediction, field_uses_alignment
 from app.services.field_service import compact_comparison
 from app.services.metrics_service import normalize_text
 from app.services.thai_error_explanations import explain_event, explain_events
@@ -216,8 +217,18 @@ class EvaluationInsightsService:
             pipelines=[],
         )
         globals_by_id = {f["id"]: f for f in globals_}
+        # Compact snapshots store no text. Fetch the confirmed full-image correspondence
+        # text only for runs scored through one; historical snapshots carry their own copy.
+        def needs_alignment(snapshot):
+            return bool(snapshot) and bool(snapshot.get("alignment_applied")) and "prediction" not in snapshot
+        alignments = self.repository.aligned_texts(case_id, [
+            run["id"] for run in runs
+            if needs_alignment(run["document_evaluation"]) or any(
+                needs_alignment(f["evaluation"]) for f in predictions if f["pipeline_run_id"] == run["id"])
+        ])
         for run in runs:
             fields = [f for f in predictions if f["pipeline_run_id"] == run["id"]]
+            alignment = alignments.get(run["id"])
             scopes = []
             if mode == "whole_document":
                 if case["workflow"] == "global":
@@ -230,18 +241,23 @@ class EvaluationInsightsService:
                     )
                     confirmed = case["document_gt_confirmed_at"] and complete
                     snapshot = run["document_evaluation"]
-                    if snapshot and snapshot.get("alignment_applied"):
-                        prediction = snapshot["prediction"]
+                    reference = case["ground_truth_raw"]
+                    if snapshot:
+                        aligned_text, reference, _ = document_texts(
+                            snapshot, alignment, prediction, case["ground_truth_raw"])
+                        if snapshot.get("alignment_applied"):
+                            prediction = aligned_text
                 else:
                     prediction = run["final_text"] or ""
                     confirmed = (
                         case["status"] == "confirmed" and case["ground_truth_raw"] is not None
                     )
                     snapshot = None
+                    reference = case["ground_truth_raw"]
                 scopes.append(
                     self.scope(
                         prediction,
-                        (snapshot or {}).get("ground_truth_raw", case["ground_truth_raw"]),
+                        reference,
                         snapshot,
                         confirmed,
                         run["status"],
@@ -255,8 +271,7 @@ class EvaluationInsightsService:
                     )
                 )
                 if case["workflow"] == "global":
-                    source_fields = [{**f, "ocr_text": (f["evaluation"] or {}).get("prediction", f["ocr_text"])} for f in fields]
-                    reference = (snapshot or {}).get("ground_truth_raw", case["ground_truth_raw"])
+                    source_fields = [{**f, "ocr_text": field_prediction(f["evaluation"], alignment, f["ocr_text"])} for f in fields]
                     source_globals = [{**g, "ground_truth_raw": reference} for g in globals_] if snapshot and snapshot.get("alignment_applied") else globals_
                     attribute_source_fields(scopes[-1], source_globals, source_fields, reference)
             else:
@@ -264,12 +279,17 @@ class EvaluationInsightsService:
                     g = globals_by_id.get(f["global_field_id"])
                     gt = g["ground_truth_raw"] if g else f["ground_truth_raw"]
                     confirmed = f["confirmed_at"] and (not g or g["confirmed_at"])
-                    fresh = not g or normalize_text(gt or "") == normalize_text(
-                        (f["evaluation"] or {}).get("source_ground_truth", f["ground_truth_raw"]) or ""
-                    )
+                    evaluation = f["evaluation"] or {}
+                    # The GT an evaluation was confirmed against: stored by historical
+                    # snapshots; for a compact aligned snapshot it is the Field GT itself
+                    # (editing it clears the evaluation); otherwise the prediction row copy.
+                    source_gt = evaluation.get(
+                        "source_ground_truth",
+                        gt if evaluation.get("alignment_applied") else f["ground_truth_raw"])
+                    fresh = not g or normalize_text(gt or "") == normalize_text(source_gt or "")
                     scope = self.scope(
-                        (f["evaluation"] or {}).get("prediction", f["ocr_text"]),
-                        f["ground_truth_raw"] if f["evaluation"] and "source_ground_truth" in f["evaluation"] else gt,
+                        field_prediction(f["evaluation"], alignment, f["ocr_text"]),
+                        f["ground_truth_raw"] if field_uses_alignment(evaluation) else gt,
                         f["evaluation"],
                         confirmed and fresh,
                         f["status"],

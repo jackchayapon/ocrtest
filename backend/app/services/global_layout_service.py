@@ -11,7 +11,9 @@ from app.core.batching import IMAGE_BATCH_SIZE
 from app.core.errors import AppError
 from app.db.models import GlobalField, Metric, OCRField, PipelineRun, now
 from app.schemas.contracts import GlobalEvaluation
+from app.services.evaluation_snapshot import document_snapshot, field_snapshot, run_alignment
 from app.services.field_service import compact_comparison, field_summary
+from app.services.full_image_alignment import aligned_prediction, aligned_reference
 from app.services.global_order import (
     canonical_document_text,
     ordered_detection_boxes,
@@ -25,7 +27,6 @@ from app.services.gt_prefill_service import (
     pristine_gt,
 )
 from app.services.metrics_service import normalize_text
-from app.services.full_image_alignment import aligned_prediction, aligned_reference
 from app.services.pipeline_manager import PipelineManager
 
 logger = logging.getLogger(__name__)
@@ -277,18 +278,14 @@ class GlobalLayoutService:
                 original_prediction = canonical_document_text(case.global_fields, run.fields)
                 prediction = aligned_prediction(case, run, original_prediction)
                 reference = aligned_reference(case, run, case.ground_truth_raw)
-                run.document_evaluation = {
-                    **compact_comparison(prediction, reference),
-                    "prediction": prediction,
-                    "ground_truth_raw": reference,
-                    "alignment_applied": str(run.id) in (case.full_image_alignment or {}),
-                    "line_confidences": (case.full_image_alignment or {}).get(str(run.id), {}).get("line_confidences"),
-                    "mode": "whole_document",
-                    "global_field_ids": [
-                        f.id for f in sorted(case.global_fields, key=lambda f: f.field_index)
-                    ],
-                    "evaluated_at": stamp.isoformat(),
-                }
+                # Metrics only: the texts stay recoverable from the run, the case GT and
+                # the confirmed alignment (see evaluation_snapshot).
+                run.document_evaluation = document_snapshot(
+                    compact_comparison(prediction, reference),
+                    aligned=run_alignment(case.full_image_alignment, run.id) is not None,
+                    field_ids=[f.id for f in sorted(case.global_fields, key=lambda f: f.field_index)],
+                    evaluated_at=stamp.isoformat(),
+                )
                 width = case.page_width or case.document.width
                 height = case.page_height or case.document.height
                 if (len(case.global_fields) == 1 and case.global_fields[0].roi
@@ -324,14 +321,12 @@ class GlobalLayoutService:
                     prediction.ground_truth_raw = aligned_reference(case, run, field.ground_truth_raw)
                     prediction.ground_truth_normalized = normalize_text(prediction.ground_truth_raw)
                     prediction.confirmed_at = stamp
-                    prediction.evaluation = {
-                        **compact_comparison(aligned_prediction(case, run, prediction.ocr_text), prediction.ground_truth_raw),
-                        "prediction": aligned_prediction(case, run, prediction.ocr_text),
-                        "source_ground_truth": field.ground_truth_raw,
-                        "mode": "per_field",
-                        "global_field_id": field.id,
-                        "evaluated_at": stamp.isoformat(),
-                    }
+                    prediction.evaluation = field_snapshot(
+                        compact_comparison(aligned_prediction(case, run, prediction.ocr_text), prediction.ground_truth_raw),
+                        aligned=run_alignment(case.full_image_alignment, run.id) is not None,
+                        field_id=field.id,
+                        evaluated_at=stamp.isoformat(),
+                    )
                 field.confirmed_at = stamp
         case.evaluation_mode = data.mode
         for run in case.runs:
