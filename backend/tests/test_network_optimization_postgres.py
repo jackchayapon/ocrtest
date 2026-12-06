@@ -15,6 +15,7 @@ from sqlalchemy.engine import make_url
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.migration_support import EXPECTED_HEAD
 from tests.test_dynamic_pipelines import integrated
 
 
@@ -22,18 +23,26 @@ from tests.test_dynamic_pipelines import integrated
     not os.getenv("TEST_DATABASE_URL"), reason="Disposable local PostgreSQL required"
 )
 def test_current_postgresql_upload_ocr_gt_history_metrics_dataset_and_reconnect(
-    tmp_path, png, gateway
+    tmp_path, png, gateway, request
 ):
     source = make_url(os.environ["TEST_DATABASE_URL"])
     assert source.host in {"127.0.0.1", "localhost"} and source.database.endswith("_test")
     name = "network_flow_" + uuid4().hex + "_test"
-    with psycopg.connect(
-        source.set(drivername="postgresql", database="postgres").render_as_string(
-            hide_password=False
-        ),
-        autocommit=True,
-    ) as connection:
+    admin = source.set(drivername="postgresql", database="postgres").render_as_string(
+        hide_password=False
+    )
+    with psycopg.connect(admin, autocommit=True) as connection:
         connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+
+    def drop_database():
+        # The database exists only for this test. Without this it stays on the server after
+        # every run, pass or fail; FORCE closes the pooled connections of the two apps.
+        with psycopg.connect(admin, autocommit=True) as connection:
+            connection.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
+            )
+
+    request.addfinalizer(drop_database)
     app = create_app(
         Settings(
             _env_file=None,
@@ -116,5 +125,5 @@ def test_current_postgresql_upload_ocr_gt_history_metrics_dataset_and_reconnect(
         with app.state.database.session_factory() as session:
             assert (
                 session.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0013_external_providers"
+                == EXPECTED_HEAD
             )
