@@ -1,7 +1,8 @@
 """Confirmed correspondence; raw OCR and detector coordinates remain unchanged."""
-from collections import Counter
 import math
+from collections import Counter
 from statistics import fmean
+
 from app.core.errors import AppError
 from app.db.models import now
 from app.services.spatial_comparison import compare_spatial, detection_boxes
@@ -96,6 +97,7 @@ def aligned_reference(case, run, fallback):
 def initial_references(case, session):
     """Recover the actual GT prefill geometry, never borrow the target DET boxes."""
     from sqlalchemy import select
+
     from app.db.models import OCRJob
     from app.services.global_order import ordered_detection_boxes
     if not is_full_image(case):

@@ -2,7 +2,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.schemas.contracts import InputModel, ROI
+from app.schemas.contracts import ROI, InputModel
 
 
 class SpatialReference(InputModel):
