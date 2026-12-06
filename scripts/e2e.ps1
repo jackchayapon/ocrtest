@@ -3,10 +3,11 @@ if (-not $env:TEST_DATABASE_URL) { throw 'Set TEST_DATABASE_URL to a local Postg
 $taskRoot = Split-Path -Parent $PSScriptRoot
 $taskLogs = Join-Path $taskRoot '.runtime'
 New-Item -ItemType Directory -Force -Path $taskLogs | Out-Null
-$taskPython = Join-Path $taskRoot 'backend\.venv\Scripts\python.exe'
+# E2E_PYTHON overrides the default virtualenv for the test backend and for archive inspection.
+$taskPython = if ($env:E2E_PYTHON) { $env:E2E_PYTHON } else { Join-Path $taskRoot 'backend\.venv\Scripts\python.exe' }
 $taskNode = (Get-Command node.exe -ErrorAction Stop).Source
 $taskOriginal = @{}
-foreach ($taskName in @('NEXT_PUBLIC_API_BASE_URL', 'E2E_API_URL', 'E2E_BASE_URL')) {
+foreach ($taskName in @('NEXT_PUBLIC_API_BASE_URL', 'E2E_API_URL', 'E2E_BASE_URL', 'E2E_PYTHON')) {
     $taskOriginal[$taskName] = [Environment]::GetEnvironmentVariable($taskName, 'Process')
 }
 $taskBackend = $null
@@ -34,6 +35,7 @@ try {
     $env:NEXT_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8100'
     $env:E2E_API_URL = 'http://127.0.0.1:8100'
     $env:E2E_BASE_URL = 'http://127.0.0.1:3100'
+    $env:E2E_PYTHON = $taskPython
     $taskBackend = Start-Process -FilePath $taskPython -ArgumentList @('-m', 'uvicorn', 'tests.e2e_app:app', '--host', '127.0.0.1', '--port', '8100', '--no-access-log') -WorkingDirectory (Join-Path $taskRoot 'backend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $taskLogs 'e2e-backend.log') -RedirectStandardError (Join-Path $taskLogs 'e2e-backend-error.log')
     Wait-E2EServer $taskBackend 'http://127.0.0.1:8100/api/health'
     Push-Location (Join-Path $taskRoot 'frontend')

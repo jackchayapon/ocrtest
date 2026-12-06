@@ -43,6 +43,9 @@ for (const imageFile of [
     await expect(
       viewer.getByText(t("Loading document…"), { exact: true }),
     ).toBeHidden();
+    // "Loading…" is also absent before the viewer starts loading. The canvas only accepts
+    // pointer input once the page image is decoded, which the viewer reports here.
+    await expect(viewer).toHaveAttribute("aria-busy", "false");
     await page
       .getByRole("button", { name: t("Draw test region"), exact: true })
       .click();
@@ -332,6 +335,10 @@ test("legacy compatibility: ROI move and resize, selectable Auto ROI, and failur
     viewer.getByText(t("Loading document…"), { exact: true }),
   ).toBeHidden();
   await expect(viewer.getByText(/^พื้นที่ที่เลือก \(ROI\) \(/)).toBeVisible();
+  // The ROI read-out comes from the saved test case and appears before the page image. The
+  // ROI cannot be dragged until that image is on the canvas (observed: a drag 100 ms after
+  // the read-out, 300 ms before the image response, moved nothing).
+  await expect(viewer).toHaveAttribute("aria-busy", "false");
   const point = async (x: number, y: number) => {
     await viewer.locator(".konvajs-content").scrollIntoViewIfNeeded();
     const frame = (await viewer.locator(".konvajs-content").boundingBox())!;
