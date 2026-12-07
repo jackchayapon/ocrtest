@@ -268,6 +268,7 @@ for (const imageFile of [
     for (const route of [
       "/history",
       "/matrix",
+      "/matrix?mode=detailed",
       "/analytics/categories",
       "/settings/pipelines",
     ]) {
@@ -278,7 +279,7 @@ for (const imageFile of [
         page.getByText("Cannot reach the backend", { exact: false }),
       ).toHaveCount(0);
     }
-    await page.goto("/matrix");
+    await page.goto("/matrix?mode=detailed");
     const ranking=page.getByRole('table',{name:'All Pipelines',exact:true});
     for(const config of configs)await expect(ranking.getByRole('row').filter({hasText:config.name})).toHaveCount(1);
     await page.screenshot({

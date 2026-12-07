@@ -8,6 +8,7 @@ import {BestCerBadge, testMinimumCer, latestTestRun, isMinimumCer} from "@/compo
 import {currentComparisonNames} from "@/lib/comparison-identity";
 import {ByType} from "@/components/ComparisonDecision";
 import { ComparisonHero, PipelineRanking, DocumentTypeWinners, PipelineSideBySide } from "@/components/ComparisonDashboard";
+import { ComparisonSummary } from "@/components/ComparisonSummary";
 import type {Comparison} from "@/types/comparison";
 import { pipelineLabel, userError } from "@/lib/i18n/th";
 import type {
@@ -21,66 +22,66 @@ import {
   LoadingState,
   EmptyState,
 } from "@/components/ConsoleUI";
+type Dashboard = { revision: number; error: string; summary: AnalyticsSummary | null; decision: Comparison | null; configs: PipelineConfig[]; matrix: MatrixRow[] };
+type HistoryPage = { key: string; error: string; cases: TestCase[]; hasNext: boolean };
 export default function MatrixPage() {
-  const [cases, setCases] = useState<TestCase[]>([]),
-    [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const display = useComparisonDisplay();
-  const [decision, setDecision] = useState<Comparison|null>(null);
-  const [configs,setConfigs]=useState<PipelineConfig[]>([]);
-  const [matrix,setMatrix]=useState<MatrixRow[]>([]);
+  const detailed = display.mode === "detailed";
+  const [dashboard, setDashboard] = useState<Dashboard>({ revision: -1, error: "", summary: null, decision: null, configs: [], matrix: [] });
+  const [history, setHistory] = useState<HistoryPage>({ key: "", error: "", cases: [], hasNext: false });
   const [chosenPair,setChosenPair]=useState<[string,string]|null>(null);
   const [offset, setOffset] = useState(0),
-    [hasNext, setHasNext] = useState(false),
-    [loading, setLoading] = useState(true),
-    [error, setError] = useState(""),
     [revision, setRevision] = useState(0);
+  const historyKey = `${revision}:${offset}`;
 
   useEffect(()=>{
     const refresh=()=>setRevision(n=>n+1);
     window.addEventListener("focus",refresh);
     return()=>window.removeEventListener("focus",refresh);
   },[]);
+  // Both modes: one bounded dashboard bundle and the pipeline list.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    async function load() {
-      setLoading(true);
-      setError("");
-
-      await Promise.all([
-        getHistory({ limit: 21, offset }, controller.signal),
-        getAnalyticsDashboard({}, controller.signal),
-        getPipelines(),
-      ])
-        .then(async ([h, s, config]) => {
-          if (!active) return;
-          // Older servers ignore dashboard=true. Keep rolling-version compatibility.
-          const [d, m] = s.comparison && s.matrix
-            ? [s.comparison, s.matrix]
-            : await Promise.all([getComparison({}, false, controller.signal), getMatrix({}, controller.signal)]);
-          if (active) {
-            setCases(h.slice(0, 20));
-            setHasNext(h.length > 20);
-            setSummary(s);
-            // Current names/settings are authoritative. Historical identities retain their saved names.
-            setDecision(currentComparisonNames(d,config));
-            setConfigs(config);
-            setMatrix(m);
-          }
-        })
-        .catch((e) => {
-          if (active) setError(userError(e.message));
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }
-    void load();
+    Promise.all([getAnalyticsDashboard({}, controller.signal), getPipelines()])
+      .then(async ([s, config]) => {
+        if (!active) return;
+        // Older servers ignore dashboard=true. Keep rolling-version compatibility.
+        const [d, m] = s.comparison && s.matrix
+          ? [s.comparison, s.matrix]
+          : await Promise.all([getComparison({}, false, controller.signal), getMatrix({}, controller.signal)]);
+        // Current names/settings are authoritative. Historical identities retain their saved names.
+        if (active) setDashboard({ revision, error: "", summary: s, decision: currentComparisonNames(d,config), configs: config, matrix: m });
+      })
+      .catch((e) => {
+        if (active) setDashboard(current => ({ ...current, revision, error: userError(e.message) }));
+      });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [offset, revision]);
+  }, [revision]);
+  // Detailed mode only: one page of history for the side-by-side examples and the per-test table.
+  useEffect(() => {
+    if (!detailed) return;
+    let active = true;
+    const controller = new AbortController();
+    getHistory({ limit: 21, offset }, controller.signal)
+      .then((h) => {
+        if (active) setHistory({ key: historyKey, error: "", cases: h.slice(0, 20), hasNext: h.length > 20 });
+      })
+      .catch((e) => {
+        if (active) setHistory(current => ({ ...current, key: historyKey, error: userError(e.message) }));
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [detailed, offset, historyKey]);
+  const { summary, decision, configs, matrix } = dashboard, { cases, hasNext } = history;
+  const loading = dashboard.revision !== revision || (detailed && history.key !== historyKey);
+  // A failure belongs to the load that produced it; it is not shown while the next one runs.
+  const error = loading ? "" : dashboard.error || (detailed ? history.error : "");
   const visible = cases;
   const selected = decision?.pipelines ?? [];
   const identities=decision?.pipelines??[];
@@ -93,7 +94,8 @@ export default function MatrixPage() {
   return (
     <div className="page-stack comparison-page">
       <div className="comparison-top"><div><h1>OCR Pipeline Comparison</h1><p>เปรียบเทียบ OCR Pipeline จากผลทดสอบบนเอกสารจริง</p></div></div>
-      <div className="comparison-section-head"><div role="tablist" aria-label="มุมมองการเปรียบเทียบ" className="comparison-tabs"><button role="tab" aria-selected={display.view === "overall"} onClick={()=>display.update("view","overall")}>สรุปผล</button><button role="tab" aria-selected={display.view === "by-type"} onClick={()=>display.update("view","by-type")}>ตามประเภทเอกสาร</button></div><button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button></div>
+      <div className="comparison-section-head"><div role="tablist" aria-label="ระดับรายละเอียด" className="comparison-tabs"><button role="tab" aria-selected={!detailed} onClick={()=>display.setMode("summary")}>สรุป</button><button role="tab" aria-selected={detailed} onClick={()=>display.setMode("detailed")}>ละเอียด</button></div><button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button></div>
+      {detailed && <div className="comparison-section-head"><div role="tablist" aria-label="มุมมองการเปรียบเทียบ" className="comparison-tabs"><button role="tab" aria-selected={display.view === "overall"} onClick={()=>display.update("view","overall")}>สรุปผล</button><button role="tab" aria-selected={display.view === "by-type"} onClick={()=>display.update("view","by-type")}>ตามประเภทเอกสาร</button></div></div>}
       {error && (
         <div className="error-banner" role="alert">
           ไม่สามารถโหลดผลเปรียบเทียบได้: {error}{" "}
@@ -108,7 +110,9 @@ export default function MatrixPage() {
       {loading ? (
         <LoadingState label="กำลังโหลดผลเปรียบเทียบ…" />
       ) : (
-        !error && (
+        !error && (!detailed ? (
+          decision && <ComparisonSummary data={decision} rows={matrix} onDetailed={()=>display.setMode("detailed")}/>
+        ) : (
           <>
             {decision && (display.view === "overall" ? <>
               <ComparisonHero data={decision} rows={matrix} onCompare={()=>compare()}/>
@@ -253,7 +257,7 @@ export default function MatrixPage() {
             </p>
             </details>
           </>
-        )
+        ))
       )}
     </div>
   );

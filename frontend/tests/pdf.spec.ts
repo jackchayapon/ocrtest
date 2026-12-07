@@ -111,7 +111,7 @@ test("legacy compatibility: Thai multi-page PDF: choose page two, ROI, all confi
   expect(saved.document.image_url).toContain("/pages/2/image");
   const cropResponse = await request.get(`${backend}${saved.document.image_url}`);
   expect(cropResponse.headers()["content-type"]).toContain("image/png");
-  for (const route of ["/matrix", "/analytics/categories"]) {
+  for (const route of ["/matrix", "/matrix?mode=detailed", "/analytics/categories"]) {
     await page.goto(route);
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);

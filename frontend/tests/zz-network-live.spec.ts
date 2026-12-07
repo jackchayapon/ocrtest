@@ -87,7 +87,7 @@ test("isolated real backend: browser upload, Auto/Manual layout, multi OCR, GT, 
     let individualReads = 0;
     page.on("request", r => { if (/\/api\/(matrix|analytics\/comparison)(\?|$)/.test(r.url())) individualReads++; });
     const bundle = page.waitForResponse(r => r.url().includes("/api/analytics/summary") && r.url().includes("dashboard=true"));
-    await page.goto("/matrix");
+    await page.goto("/matrix?mode=detailed");
     const snapshot = await (await bundle).json();
     expect(snapshot.matrix.map((r: { pipeline_id: string }) => r.pipeline_id)).toEqual(expect.arrayContaining(ids));
     expect(snapshot.comparison).toBeTruthy();

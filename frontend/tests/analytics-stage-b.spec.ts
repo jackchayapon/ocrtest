@@ -36,7 +36,7 @@ async function fixtures(page:Page) {
 }
 
 for(const width of [1440,390])test(`decision support and archived display invariant ${width}`,async({page})=>{
- await fixtures(page);await page.setViewportSize({width,height:1050});await page.goto("/matrix");
+ await fixtures(page);await page.setViewportSize({width,height:1050});await page.goto("/matrix?mode=detailed");
  await expect(page.getByRole("tab",{name:"สรุปผล",exact:true})).toHaveAttribute("aria-selected","true");
  const card=page.getByLabel("คำแนะนำปัจจุบัน");
  await expect(card).toContainText("ยังไม่มี Pipeline ที่ชนะชัดเจน");
@@ -97,10 +97,10 @@ for(const width of [1440,390])test(`by-type heatmap and legacy redirect ${width}
  await page.screenshot({path:`../.runtime/comparison-review/local-by-type-${width}.png`,fullPage:true});
 });
 
-for(const route of ["/history","/matrix","/analytics/categories","/dataset"])test(`obsolete filters are removed and never sent to APIs: ${route}`,async({page})=>{
+for(const route of ["/history","/matrix","/matrix?mode=detailed","/analytics/categories","/dataset"])test(`obsolete filters are removed and never sent to APIs: ${route}`,async({page})=>{
  const requested:URL[]=[];
  page.on("request",request=>{const url=new URL(request.url());if(url.pathname.startsWith("/api/"))requested.push(url);});
- await fixtures(page);await page.goto(`${route}?category=thai_text&document=hidden-uuid`);
+ await fixtures(page);await page.goto(`${route}${route.includes("?")?"&":"?"}category=thai_text&document=hidden-uuid`);
  await expect(page.locator("main h1")).toBeVisible();
  await expect(page.locator("main .loading-state")).toHaveCount(0);
  await expect.poll(()=>new URL(page.url()).searchParams.has("category")||new URL(page.url()).searchParams.has("document")).toBe(false);
@@ -125,7 +125,7 @@ for(const route of ["/history","/matrix","/analytics/categories","/dataset"])tes
 test("failed OCR uses a readable state without developer log navigation",async({page})=>{
  await fixtures(page);
  await page.route("**/api/history*",route=>route.fulfill({json:[{...caseRecord,runs:[{...caseRecord.runs[0],pipeline_id:"a",pipeline_name:"Active A",status:"error"}]}]}));
- await page.goto("/matrix?include_archived=1");
+ await page.goto("/matrix?mode=detailed&include_archived=1");
  await page.locator("details>summary").filter({hasText:"เปรียบเทียบรายชุดทดสอบ"}).click();
  await expect(page.getByRole("table",{name:"เปรียบเทียบรายชุดทดสอบ"})).toContainText("ประมวลผลไม่สำเร็จ");
  await expect(page.locator('main a[href^="/logs"]')).toHaveCount(0);
@@ -146,13 +146,13 @@ test("human logs expand technical details and deleted references have no broken 
 
 test("clear recommendation copy and Pareto absent on unmatched cohorts",async({page})=>{
  await fixtures(page);const data=decisionFixture();data.overall.recommendation="a";data.overall.featured_pair={...pair,winner:"a",verdict:"clear",ci95_pp:[-2,-.5]};data.overall.pairs=[data.overall.featured_pair];data.overall.scatter.pareto_valid=false;data.overall.scatter.cohort_mode="own";
- await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:data}));await page.goto("/matrix");
+ await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:data}));await page.goto("/matrix?mode=detailed");
  await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("แนะนำ");await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("Active A");await page.getByText("Advanced evaluation details",{exact:true}).click();await page.getByText("ความแม่นยำ × ความเร็ว",{exact:true}).first().click();await expect(page.locator("main")).toContainText("ชุดเอกสารไม่ตรงกัน เทียบกันตรง ๆ ไม่ได้");await expect(page.getByTestId("pareto-frontier")).toHaveCount(0);
  await page.getByRole("tab",{name:"ตามประเภทเอกสาร",exact:true}).click();await expect.poll(()=>new URL(page.url()).searchParams.get("view")).toBe("by-type");
 });
 
 test("manual pair only changes inspection and never system decision",async({page})=>{
- await fixtures(page);await page.goto("/matrix");const hero=page.getByTestId("comparison-hero"),before=await hero.innerText();
+ await fixtures(page);await page.goto("/matrix?mode=detailed");const hero=page.getByTestId("comparison-hero"),before=await hero.innerText();
  await page.getByRole("combobox",{name:"Pipeline A",exact:true}).selectOption("b");await expect(page.getByLabel("เปรียบเทียบสอง Pipeline โดยตรง")).toContainText("เลือก Pipeline คนละตัว");await expect(hero).toHaveText(before,{useInnerText:true});
  await page.getByRole("combobox",{name:"Pipeline B",exact:true}).selectOption("a");await expect(page.getByLabel("เปรียบเทียบสอง Pipeline โดยตรง")).toContainText("สูสี ยังสรุปไม่ได้");await expect(hero).toHaveText(before,{useInnerText:true});
  await expect(page.getByRole("table",{name:"หลักฐานการเทียบคู่"})).toHaveCount(0);
@@ -160,7 +160,7 @@ test("manual pair only changes inspection and never system decision",async({page
 });
 for(const width of [1440,390])test(`fresh Comparison has honest empty state ${width}`,async({page})=>{
  await fixtures(page);const data=decisionFixture();data.latest_results=0;data.pipelines=[];data.overall={...data.overall,recommendation:null,ranking:[],featured_pair:null,pairs:[],historical_pairs:[],documents:0,cells:[]};
- await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:data}));await page.route("**/api/history*",r=>r.fulfill({json:[]}));await page.setViewportSize({width,height:1050});await page.goto("/matrix");
+ await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:data}));await page.route("**/api/history*",r=>r.fulfill({json:[]}));await page.setViewportSize({width,height:1050});await page.goto("/matrix?mode=detailed");
  await expect(page.getByTestId("comparison-hero")).toContainText("ยังไม่มี Pipeline สำหรับเปรียบเทียบ");await expect(page.getByTestId("comparison-hero")).toContainText("เริ่มทดสอบ OCR และยืนยัน Ground Truth");await expect(page.getByTestId("comparison-simple-cards").locator(".comparison-metric")).toHaveCount(4);
  await expect(page.getByRole("img",{name:"กราฟ CER เฉลี่ยกับเวลาเฉลี่ยต่อชุดทดสอบ"})).not.toBeVisible();await expect(page.locator("main")).not.toContainText(/NaN|undefined|0\/0/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

@@ -64,7 +64,7 @@ test("legacy compatibility: Thai FT v2 fifth pipeline supports Auto/Manual ROI, 
   await expect(page.getByText(t("CONFIRMED"), { exact: true })).toBeVisible();
   await page.goto(`/history?pipeline=thai_ft_v2`);
   await expect(page.locator(`a[href="/test/${result.test_case_id}"]`).first()).toBeVisible();
-  await page.goto("/matrix?pipeline=thai_ft_v2");
+  await page.goto("/matrix?mode=detailed&pipeline=thai_ft_v2");
   await expect(page.locator("tbody tr").filter({ hasText: "Thai FT v2" }).first()).toBeVisible();
   await page.goto(`/analytics/errors?test_case_id=${result.test_case_id}`);
   await page.getByLabel("Pipeline", { exact: true }).selectOption("thai_ft_v2");

@@ -68,6 +68,7 @@ for (const [width, height] of [
       "/",
       "/history",
       "/matrix",
+      "/matrix?mode=detailed",
       "/analytics/categories",
       "/logs",
       "/settings/pipelines",
@@ -96,7 +97,7 @@ for (const [width, height] of [
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);
       await page.screenshot({
-        path: `test-results/console-${width}-${route.replaceAll("/", "-").replace(caseId, "detail") || "home"}.png`,
+        path: `test-results/console-${width}-${route.replaceAll("/", "-").replace(/[?=&]/g, "-").replace(caseId, "detail") || "home"}.png`,
         fullPage: true,
       });
       const nav = page.locator('#console-navigation a[aria-current="page"]');
@@ -155,7 +156,7 @@ test("business library filters, detail tabs, missing metrics and history links",
       })
     ).ok(),
   ).toBeTruthy();
-  await page.goto("/matrix");
+  await page.goto("/matrix?mode=detailed");
   await page.locator('details > summary').filter({hasText:"เปรียบเทียบรายชุดทดสอบ"}).click();
   const row = page
     .getByRole("table", { name: "เปรียบเทียบรายชุดทดสอบ" })
@@ -169,7 +170,7 @@ test("all data routes have recoverable errors and intentional empty states", asy
 }) => {
   for (const [route, endpoint, title, empty] of [
     ["/history", "history", "ยังไม่มีประวัติการทดสอบ", []],
-    ["/matrix", "history", "ยังไม่มีผลสำหรับเปรียบเทียบ", []],
+    ["/matrix?mode=detailed", "history", "ยังไม่มีผลสำหรับเปรียบเทียบ", []],
     [
       "/analytics/categories",
       "history",
@@ -181,7 +182,7 @@ test("all data routes have recoverable errors and intentional empty states", asy
     const pattern = `**/api/${endpoint}*`;
     await page.route(pattern, (r) => r.fulfill({ json: empty }));
     await page.goto(route);
-    if (route === "/matrix" || route === "/analytics/categories") await page.locator('details > summary').filter({hasText:"เปรียบเทียบรายชุดทดสอบ"}).click();
+    if (route === "/matrix?mode=detailed" || route === "/analytics/categories") await page.locator('details > summary').filter({hasText:"เปรียบเทียบรายชุดทดสอบ"}).click();
     await expect(
       page.getByRole("heading", { name: title, exact: true }),
     ).toBeVisible();
@@ -245,6 +246,7 @@ test("local loading keeps navigation available and mobile sidebar reaches every 
   for (const [route, endpoint] of [
     ["/history", "history"],
     ["/matrix", "matrix"],
+    ["/matrix?mode=detailed", "history"],
     ["/analytics/categories", "history"],
     ["/logs", "logs"],
     ["/settings/pipelines", "pipelines"],
