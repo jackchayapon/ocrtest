@@ -27,3 +27,31 @@ test("a temporary image error does not disable OCR", async ({ page }) => {
   await expect(page.getByTestId("source-missing")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run OCR", exact: true })).toBeEnabled();
 });
+
+// ARC-5: only the request that opens the test case says whether the source file exists. The
+// answer to a save does not carry that fact (as the real server's does not); the notice and the
+// disabled controls must outlive the save.
+test("the missing-source notice and the disabled Auto Layout outlive a saved change", async ({ page }) => {
+  const s = await mockUX(page, 2);
+  Object.assign(s.record, { source_available: false });
+  s.imageStatuses = [404];
+  let saves = 0;
+  await page.route("**/api/test-cases/ux-case/global-fields", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    saves++;
+    const answer: Record<string, unknown> = { ...s.record, global_fields: route.request().postDataJSON().fields };
+    delete answer.source_available; // PUT /global-fields answers without it
+    return route.fulfill({ json: answer });
+  });
+  await page.goto("/workflow/ux-case/layout");
+  await expect(page.getByTestId("source-missing")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Auto Layout", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "ลบ Field 02", exact: true }).click();
+  await page.getByRole("button", { name: "บันทึก Layout ฉบับร่าง", exact: true }).click();
+  await expect(page.getByText("บันทึก Layout ฉบับร่างแล้ว")).toBeVisible();
+  expect(saves).toBe(1);
+  await expect(page.getByTestId("global-field-nav")).toHaveCount(1);
+  await expect(page.getByTestId("source-missing")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Auto Layout", exact: true })).toBeDisabled();
+  expect(s.autoCalls).toBe(0);
+});

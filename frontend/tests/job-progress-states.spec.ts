@@ -59,9 +59,15 @@ for (const { name, job, badge, sentence } of states) {
     await progress.getByText("ตัวเลขเหล่านี้หมายถึงอะไร").click();
     await expect(progress).toContainText("ระบบไม่ประมาณเวลาที่เหลือ");
     await expect(progress).toContainText("4 Field × 3 Pipeline = 12 รายการ");
-    // Looking at a job never starts another one.
+    // Looking at a job never starts another one. ARC-12: once its results were opened in this tab
+    // (lib/job-navigation acknowledgeJob; this fixture has no usable result, so the test records it
+    // directly), a finished job is not re-read on reload and every state shows its own sentence.
+    await page.evaluate(() => sessionStorage.setItem("ocrlab-job:ux-case:opened", "ux-job"));
     await page.reload();
     await expect(page.getByTestId("ocr-job-progress")).toHaveAttribute("data-job-state", name);
+    const headline = page.getByTestId("ocr-job-progress").locator("p.font-semibold").first();
+    await expect(headline).toContainText(sentence);
+    await expect(headline).not.toContainText("กำลังเปิดผลลัพธ์");
     expect(s.jobPosts).toBe(0);
     if (["recovering", "partial_success", "retry_exhausted"].includes(name)) {
       await page.setViewportSize({ width: 390, height: 844 });

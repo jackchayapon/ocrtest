@@ -29,6 +29,7 @@ import PipelineResultCard from "@/components/PipelineResultCard";
 import { PageHeader, CaseStatus } from "@/components/ConsoleUI";
 import CropDebugPanel from "@/components/CropDebugPanel";
 import { SourceMissingNotice } from "@/components/OCRJobRunner";
+import { withKnownSource } from "@/lib/source-available";
 import {
   messages,
   categoryLabel,
@@ -286,6 +287,7 @@ export default function TestingWorkspace({
       if (gtTouched && saved.ground_truth_raw !== groundTruth)
         saved = await api.saveGroundTruth(saved.id, groundTruth);
     }
+    saved = withKnownSource(saved, testCase);
     setTestCase(saved);
     setRuns(saved.runs);
     window.history.replaceState(null, "", `/test/${saved.id}`);
@@ -309,7 +311,7 @@ export default function TestingWorkspace({
         confirmed,
       );
       setGtTouched(true);
-      setTestCase(updated);
+      setTestCase(withKnownSource(updated, testCase));
       setRuns(updated.runs);
       setNotice(
         confirmed

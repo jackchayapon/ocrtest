@@ -92,3 +92,30 @@ test("the toggle is reachable from the mobile menu and the panel does not overfl
   await page.getByTestId("debug-panel").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/debug-mode/ground-truth-debug-390.png", fullPage: true });
 });
+
+// ARC-6: the allowlist name of a row repeats inside a group (one per Field, and a run and its
+// Fields share names such as request_id), so it cannot be the React key of the row. React only
+// warns about repeated keys in a development build; here the keys React holds for the rows are
+// read from the page itself.
+test("every row of a Debug group has its own React key, with two Fields carrying the same diagnostics", async ({ page }) => {
+  const state = await open(page);
+  const run = state.record.runs[0];
+  run.fields[0].diagnostics = { request_id: "field-1-request", processing_time_ms: 11, http_status: 200 };
+  run.fields[1].diagnostics = { request_id: "field-2-request", processing_time_ms: 22, http_status: 200 };
+  await page.addInitScript(() => localStorage.setItem("ocrlab.debug-mode", "on"));
+  await page.goto("/workflow/ux-case/ground-truth");
+  const group = page.getByTestId("debug-panel").first().locator("details").filter({ hasText: "Pipeline p1" });
+  await group.evaluate((element) => { (element as HTMLDetailsElement).open = true; });
+  // Run request_id + the same name once per Field: three rows that share one allowlist name.
+  await expect(group.locator(".debug-row").filter({ hasText: /Request ID|request_id/ })).toHaveCount(3);
+  await expect(group).toContainText("field-1-request");
+  await expect(group).toContainText("field-2-request");
+  const keys = await group.locator(".debug-row").evaluateAll((rows) => rows.map((row) => {
+    const fiber = Object.entries(row).find(([name]) => name.startsWith("__reactFiber$"))?.[1] as { key: string | null } | undefined;
+    return fiber ? fiber.key : "no fiber";
+  }));
+  expect(keys.length).toBeGreaterThanOrEqual(9);
+  expect(keys).not.toContain("no fiber");
+  expect(keys).not.toContain(null);
+  expect(new Set(keys).size).toBe(keys.length);
+});

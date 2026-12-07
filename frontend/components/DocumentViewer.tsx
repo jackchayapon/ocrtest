@@ -26,6 +26,7 @@ import ReviewFieldLayers from "./ReviewFieldLayers";
 import BoundingBoxLayer from "./BoundingBoxLayer";
 import TestRegionLayer, { EDIT_ACTIVE, EDIT_CANCELLED } from "./TestRegionLayer";
 import {usePreviewSource} from "@/lib/use-preview-source";
+import { touchesOn } from "@/lib/own-touches";
 
 // Konva 10 drags shapes with the left and the middle button by default. Only the left button
 // may move or resize a region; the middle button pans the document from anywhere (REQ-01).
@@ -294,12 +295,14 @@ export default function DocumentViewer({
     };
   };
 
-  // Stage-relative positions of the first two touches of a touch event.
+  // The fingers that are on this viewer (a finger resting elsewhere on the page is not counted).
+  const ownTouches = (evt: TouchEvent): Touch[] => touchesOn(stageRef.current?.container(), evt);
+  // Stage-relative positions of the first two fingers on the viewer.
   const touchPair = (evt: TouchEvent): [Point, Point] | null => {
-    const box = stageRef.current?.container().getBoundingClientRect();
-    if (!box || evt.touches.length < 2) return null;
+    const box = stageRef.current?.container().getBoundingClientRect(), touches = ownTouches(evt);
+    if (!box || touches.length < 2) return null;
     const at = (t: Touch) => ({ x: t.clientX - box.left, y: t.clientY - box.top });
-    return [at(evt.touches[0]), at(evt.touches[1])];
+    return [at(touches[0]), at(touches[1])];
   };
 
   // Pinch zoom runs on native listeners (capture phase on the stage container): while Konva drags
@@ -342,7 +345,7 @@ export default function DocumentViewer({
       setView(constrainView({ scale, x: mid.x - anchor.x * scale, y: mid.y - anchor.y * scale }));
     },
     // Lifting a finger ends the pinch; the remaining finger does not start a pan or a drawing.
-    end: (evt) => { if (evt.touches.length < 2) pinchRef.current = null; },
+    end: (evt) => { if (ownTouches(evt).length < 2) pinchRef.current = null; },
     // The system took the touch away (palm, gesture, call): whatever it was editing is not an
     // edit the user finished. Konva has already marked a running drag as stopped (its window
     // listener runs first) and fires dragend after this handler, so the box is flagged here and
@@ -350,7 +353,7 @@ export default function DocumentViewer({
     cancel: (evt) => {
       stageRef.current?.find(".test-region").forEach((node) => { if (node.getAttr(EDIT_ACTIVE)) node.setAttr(EDIT_CANCELLED, true); });
       cancelEdits();
-      if (evt.touches.length < 2) pinchRef.current = null;
+      if (ownTouches(evt).length < 2) pinchRef.current = null;
     },
   }; });
   useEffect(() => {
@@ -375,7 +378,7 @@ export default function DocumentViewer({
   ) {
     if (!image) return;
     // Two-finger gestures are handled by the native listeners below (pinchHandlers).
-    if ("touches" in event.evt && event.evt.touches.length > 1) return;
+    if ("touches" in event.evt && ownTouches(event.evt).length > 1) return;
     if ("button" in event.evt && event.evt.button === 1) {
       // Middle-button drag pans from anywhere, also over Field boxes, and never edits a region.
       event.evt.preventDefault();
@@ -448,7 +451,7 @@ export default function DocumentViewer({
   }
 
   function finishInteraction(event?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
-    if (pinchRef.current || (event && "touches" in event.evt && event.evt.touches.length > 0)) return;
+    if (pinchRef.current || (event && "touches" in event.evt && ownTouches(event.evt).length > 0)) return;
     const finalRoi = draftRoiRef.current;
     if (
       drawStartRef.current &&

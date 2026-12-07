@@ -25,10 +25,12 @@ export default function DebugPanel({ title, groups, note }: { title: string; gro
         <details key={`${group.title}-${index}`} open={groups.length <= 3}>
           <summary>{group.title}</summary>
           <dl>
-            {group.entries.filter((e) => e.value !== undefined && e.value !== null && e.value !== "").map((entry) => {
+            {group.entries.filter((e) => e.value !== undefined && e.value !== null && e.value !== "").map((entry, row) => {
               const shown = safeDebugValue(entry.key, entry.value);
+              // entry.key names the allowlist rule and repeats (one per Field, and a run and its
+              // Fields share names), so it cannot be the React key on its own.
               return (
-                <div key={entry.key} className="debug-row">
+                <div key={`${row}:${entry.key}`} className="debug-row">
                   <dt>{entry.label}</dt>
                   <dd className={shown === null ? "debug-withheld" : undefined}>{shown ?? "ซ่อน (ไม่อยู่ในรูปแบบที่อนุญาต)"}</dd>
                 </div>

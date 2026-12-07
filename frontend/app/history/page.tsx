@@ -22,6 +22,7 @@ import BulkConfirm from "@/components/BulkConfirm";
 import {useManagedSelection} from "@/lib/bulk-selection";
 import DeleteHistoryButton from "@/components/DeleteHistoryButton";
 import { percent } from "@/components/MatrixTable";
+import { contractLabel, runContract } from "@/lib/evaluation-contract";
 export default function HistoryPage() {
   const router = useRouter();
   const [inspecting,setInspecting]=useState<{record:TestCase;pipeline:string;name:string}|null>(null);
@@ -274,7 +275,7 @@ export default function HistoryPage() {
                                 ) : r.status === "error" && r.metrics?.cer==null ? (
                                   <span className="text-red-700">ผิดพลาด</span>
                                 ) : (
-                                  <>{r.status==="error"&&<span className="text-amber-800">บาง Field ล้มเหลว · </span>}CER {percent(r.metrics?.cer)}{r.metrics?.cer!=null&&r.metrics.cer>0&&<button type="button" className="ml-2 rounded border border-red-200 px-2 text-red-700 underline" onClick={()=>setInspecting({record:c,pipeline:r.pipeline_id,name:r.pipeline_name})}>ดูข้อผิดพลาด</button>}</>
+                                  <>{r.status==="error"&&<span className="text-amber-800">บาง Field ล้มเหลว · </span>}CER {percent(r.metrics?.cer)}{/* A score that is not v1 says which contract it was calculated under. */}{r.metrics?.cer!=null&&runContract(c,r)!==1&&<span className="ml-1 text-xs text-slate-600" data-testid="history-contract">· Evaluation Contract {contractLabel(runContract(c,r))}</span>}{r.metrics?.cer!=null&&r.metrics.cer>0&&<button type="button" className="ml-2 rounded border border-red-200 px-2 text-red-700 underline" onClick={()=>setInspecting({record:c,pipeline:r.pipeline_id,name:r.pipeline_name})}>ดูข้อผิดพลาด</button>}</>
                                 )}
                               </span>
                             </div>

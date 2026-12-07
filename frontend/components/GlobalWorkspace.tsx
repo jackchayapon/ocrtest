@@ -25,6 +25,7 @@ import type {SpatialReference} from '@/types/spatial-comparison';
 import type {DocumentViewControls} from './DocumentViewer';
 import {isFullImageCase} from "@/lib/full-image-lines";
 import {prefillNotice} from "@/lib/gt-prefill";
+import {withKnownSource} from "@/lib/source-available";
 const DocumentViewer=dynamic(()=>import("./DocumentViewer"),{ssr:false});
 const fieldName=(f:GlobalField)=>`Field ${String(f.field_index).padStart(2,"0")}`;
 
@@ -64,7 +65,7 @@ export default function GlobalWorkspace({initialCase,stage}:{initialCase:TestCas
   if(alive){const maxPipelines=Math.min(3,limits.max_job_pipelines),maxFields=Math.min(80,limits.max_job_fields),units=limits.max_job_units??maxFields*maxPipelines;setWorkload({max_job_fields:maxFields,max_job_pipelines:maxPipelines,max_job_units:units});setConfigs(p);const selected=initialCase.runs.length?[...new Set(initialCase.runs.map(r=>r.pipeline_id))].filter(id=>p.some(c=>c.pipeline_id===id&&c.enabled)):p.filter(c=>c.enabled).map(c=>c.pipeline_id);const budget=Math.min(maxPipelines,Math.max(1,Math.floor(units/Math.max(1,initialCase.global_fields?.length??1))));setPipelineIds(old=>old.length?old.filter(id=>p.some(c=>c.pipeline_id===id&&c.enabled)).slice(0,budget):selected.slice(0,budget));setConfigState("ready");}
  }).catch(()=>{if(alive)setConfigState("error");});return()=>{alive=false;};},[initialCase,configRetry]);
  async function act(fn:()=>Promise<void>){if(actionPending.current)return;actionPending.current=true;setBusy(true);setError("");setNotice(false);setSaveMessage("");try{await fn();}catch(e){setError(userError(e instanceof Error?e.message:"ดำเนินการไม่สำเร็จ"));}finally{actionPending.current=false;setBusy(false);}}
- function adopt(c:TestCase){setSaved(c);setFields(c.global_fields??[]);const ids=new Set(c.global_fields?.map(f=>f.id));setActiveId(old=>old&&ids.has(old)?old:null);}
+ function adopt(c:TestCase){setSaved(old=>withKnownSource(c,old));setFields(c.global_fields??[]);const ids=new Set(c.global_fields?.map(f=>f.id));setActiveId(old=>old&&ids.has(old)?old:null);}
  function selectField(id:string){if(busy)return;setDrawing(false);setActiveId(id);}
  function selectPreviewField(id:string){if(busy)return;selectField(id);if(stage==="ground-truth"){setMode("per_field");setFocusRequest(old=>({id,revision:(old?.revision??0)+1}));}else{const row=fieldRows.current.get(id),container=row?.parentElement;if(row&&container)container.scrollTo({top:container.scrollTop+row.getBoundingClientRect().top-container.getBoundingClientRect().top,behavior:"smooth"});}}
  function deleteField(id:string){if(locked||busy)return;setFields(old=>previewFieldOrder(old.filter(f=>f.id!==id)));setActiveId(old=>old===id?null:old);setSaveMessage("");setDrawing(false);}

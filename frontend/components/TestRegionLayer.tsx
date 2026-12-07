@@ -6,6 +6,7 @@ import { Group, Rect, Transformer } from "react-konva";
 import FieldLabel from "./FieldLabel";
 import type Konva from "konva";
 import type { ROI } from "@/types";
+import { touchesOn } from "@/lib/own-touches";
 
 interface TestRegionLayerProps {
   roi: ROI;
@@ -110,7 +111,7 @@ export default function TestRegionLayer({
         // Only the input that edits the box stops here (left button, one finger). The middle
         // button and a second finger reach the viewer, which pans or pinch-zooms instead.
         onMouseDown={(event) => { if (event.evt.button === 0) event.cancelBubble = true; }}
-        onTouchStart={(event) => { if (event.evt.touches.length < 2) event.cancelBubble = true; }}
+        onTouchStart={(event) => { if (touchesOn(event.target.getStage()?.container(), event.evt).length < 2) event.cancelBubble = true; }}
         onDragStart={() => { shapeRef.current?.setAttr(EDIT_ACTIVE, true); }}
         onDragEnd={(event) => {
           event.cancelBubble = true;

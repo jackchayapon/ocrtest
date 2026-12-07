@@ -25,6 +25,7 @@ import {
   EmptyState,
 } from "@/components/ConsoleUI";
 type Dashboard = { revision: number; contract: 1 | 2; error: string; summary: AnalyticsSummary | null; decision: Comparison | null; configs: PipelineConfig[]; matrix: MatrixRow[] };
+const COHORT_UNAVAILABLE = "เซิร์ฟเวอร์ที่ตอบกลับไม่ได้ระบุว่าเป็นผลของ Evaluation Contract v2 (อาจเป็นเวอร์ชันก่อนหน้าระหว่างการอัปเดตระบบ) จึงไม่แสดงตัวเลข เพื่อไม่ให้ผลของสัญญาอื่นถูกแสดงเป็น v2";
 type HistoryPage = { key: string; error: string; cases: TestCase[]; hasNext: boolean };
 export default function MatrixPage() {
   const display = useComparisonDisplay();
@@ -51,6 +52,13 @@ export default function MatrixPage() {
     Promise.all([getAnalyticsDashboard(cohort, controller.signal), getPipelines()])
       .then(async ([s, config]) => {
         if (!active) return;
+        // A server from before Evaluation Contract v2 ignores contract_version and answers with
+        // every result it has, without saying which cohort that is. Such an answer is not shown
+        // under the v2 label (a newer page can meet an older server while a release rolls out).
+        if (contract === 2 && s.contract_version !== 2) {
+          setDashboard({ revision, contract, error: COHORT_UNAVAILABLE, summary: null, decision: null, configs: config, matrix: [] });
+          return;
+        }
         // Older servers ignore dashboard=true. Keep rolling-version compatibility.
         const [d, m] = s.comparison && s.matrix
           ? [s.comparison, s.matrix]

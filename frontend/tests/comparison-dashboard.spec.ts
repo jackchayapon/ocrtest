@@ -438,3 +438,29 @@ test("Evaluation Contract cohort: side-by-side examples never pair runs of diffe
  const u=sample("pair-unconfirmed");u.runs.forEach(r=>{r.fields![0].confirmed_at=null;r.fields![0].evaluation={...r.fields![0].evaluation!,contract_version:2,contract_revision:2} as FieldComparison;});
  expect(comparisonExamples([u],ids[0],ids[1],1)).toHaveLength(1);
 });
+
+// ARC-9: while a release rolls out, this page can meet a server from before Evaluation Contract
+// v2. That server ignores contract_version and answers with every result it has, and its answer
+// does not name a cohort (the plain fixture above answers exactly like that). Nothing of such an
+// answer is shown under the v2 label.
+test("an answer that does not name the v2 cohort is not shown as Evaluation Contract v2",async({page})=>{
+ await fixtures(page);
+ const asked:URL[]=[];page.on("request",r=>{const u=new URL(r.url());if(u.pathname==="/api/analytics/summary")asked.push(u);});
+ await page.goto("/matrix?contract=2");
+ const alert=page.getByRole("alert").filter({hasText:"ไม่สามารถโหลดผลเปรียบเทียบได้"});
+ await expect(alert).toContainText("ไม่ได้ระบุว่าเป็นผลของ Evaluation Contract v2");
+ await expect(alert).toContainText("จึงไม่แสดงตัวเลข");
+ // The v2 cohort was asked for. (A direct link first renders with the server snapshot, which has no
+ // query: that render may ask for v1 before hydration reads the URL; its answer is dropped because
+ // the dashboard is keyed by contract, and the checks below show nothing of it is displayed.)
+ expect(asked.some(u=>u.searchParams.get("contract_version")==="2")).toBe(true);
+ console.log("ARC9-REQUESTS",JSON.stringify(asked.map(u=>u.search)));
+ await expect(page.getByRole("combobox",{name:"สัญญาการประเมิน",exact:true})).toHaveValue("2");
+ await expect(page.getByTestId("contract-cohort-notice")).toHaveCount(0);
+ await expect(page.locator(".comparison-summary,.comparison-four,table")).toHaveCount(0);
+ await expect(page.locator("main")).not.toContainText("%");
+ // The v1 view of the same server is unchanged.
+ await page.getByRole("combobox",{name:"สัญญาการประเมิน",exact:true}).selectOption("1");
+ await expect(alert).toHaveCount(0);
+ await expect(page.locator("main")).toContainText("%");
+});

@@ -168,7 +168,10 @@ test.describe("touch", () => {
     await expect.poll(readout(viewer)).toEqual(F1);
     const before = await settled(page, viewer);
     const cdp = await page.context().newCDPSession(page);
-    // touchPoints are the fingers still on the screen after the event (ids are stable per index).
+    // touchStart/touchMove list every finger on the screen after the event; touchEnd/touchCancel list
+    // the fingers that lift (an empty list lifts all). Measured, not assumed:
+    // stage9/tools/cdp_touchend_semantics.mjs. V3.1: three tests below listed the finger that stays
+    // down, so the other finger lifted and the gesture was not the one their comments describe.
     const send = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", points: (P & { id: number })[]) =>
       cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
     const used = () => viewer.locator("[data-drag-cancel]").getAttribute("data-drag-cancel");
@@ -185,7 +188,7 @@ test.describe("touch", () => {
       await send("touchStart", [{ ...a, id: 1 }, { ...b, id: 2 }]);
       for (let i = 1; i <= 8; i++) await send("touchMove", [{ x: a.x - 6 * i, y: a.y, id: 1 }, { x: b.x + 6 * i, y: b.y + 2 * i, id: 2 }]);
       const rest = { x: a.x - 48, y: a.y };
-      await send("touchEnd", [{ ...rest, id: 1 }]); // finger 2 leaves; finger 1 is still down
+      await send("touchEnd", [{ x: b.x + 48, y: b.y + 16, id: 2 }]); // finger 2 leaves; finger 1 is still down
       for (let i = 1; i <= 6; i++) await send("touchMove", [{ x: rest.x + 8 * i, y: rest.y + 5 * i, id: 1 }]);
       expect(await node(page), "the remaining finger must not drag the box").toEqual(F1);
       await send("touchEnd", []);
@@ -203,7 +206,7 @@ test.describe("touch", () => {
       await send("touchStart", [{ ...a, id: 1 }, { ...b, id: 2 }]);
       for (let i = 1; i <= 8; i++) await send("touchMove", [{ x: a.x - 6 * i, y: a.y, id: 1 }, { x: b.x + 6 * i, y: b.y + 2 * i, id: 2 }]);
       const rest = { x: a.x - 48, y: a.y };
-      await send("touchEnd", [{ ...rest, id: 1 }]);
+      await send("touchEnd", [{ x: b.x + 48, y: b.y + 16, id: 2 }]); // finger 2 leaves; finger 1 is still down
       for (let i = 1; i <= 6; i++) await send("touchMove", [{ x: rest.x + 8 * i, y: rest.y + 5 * i, id: 1 }]);
       expect(await node(page), "the cancelled drag must not resume").toEqual(F1);
       await send("touchEnd", []);
@@ -252,6 +255,53 @@ test.describe("touch", () => {
     expect(during[2], "control: the finger was resizing the box").toBeGreaterThan(65);
     await send("touchCancel", []);
     await untouched();
+  });
+
+  // VWR-7: a touch event lists every finger on the screen. One that rests on another part of the
+  // page is not the second finger of a pinch on the viewer.
+  test("VWR-7: a finger resting outside the viewer does not turn a one-finger drag into a pinch", async ({ page }) => {
+    const { viewer, f1, before, send, unsaved, draft } = await start(page, "internal");
+    const heading = (await page.getByRole("heading", { name: "จัดการ Global Fields", exact: true }).boundingBox())!;
+    const rest = { x: heading.x + 12, y: heading.y + heading.height / 2, id: 1 };
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("[data-testid='document-viewer']"), [rest.x, rest.y]), "the resting finger is outside the viewer").toBe(false);
+    await send("touchStart", [rest]);
+    await send("touchStart", [rest, { ...f1, id: 2 }]); // the only finger on the viewer, on the selected box
+    for (let i = 1; i <= 4; i++) await send("touchMove", [rest, { x: f1.x + 8 * i, y: f1.y + 6 * i, id: 2 }]);
+    expect((await node(page))[0], "the finger on the box drags it").toBeGreaterThan(5);
+    await send("touchEnd", [{ x: f1.x + 32, y: f1.y + 24, id: 2 }]); // the finger on the viewer lifts; the resting one stays down
+    await frame(page);
+    const moved = await readout(viewer)();
+    expect(moved[0]).toBeGreaterThan(5);
+    expect([moved[2] - moved[0], moved[3] - moved[1]]).toEqual([60, 30]); // moved, not resized
+    await expect(unsaved).toBeVisible();
+    await expect(draft).toBeEnabled();
+    expect((await readView(viewer)).scale, "no zoom: there was no pinch").toBe(before.scale);
+    await send("touchEnd", []);
+  });
+
+  // VWR-3 was reported from a harness and could not be reproduced in the application by the
+  // reviewer. The gesture as reported, in the application: nothing selected, first finger on a
+  // Field, second finger beside it, the first finger lifts first.
+  test("VWR-3 (reported, not reproduced): a pinch whose first finger is on an unselected Field and lifts first selects nothing", async ({ page }) => {
+    const { viewer, canvas, unsaved, draft } = await openLayout(page);
+    const chosen = page.locator("[data-testid='global-field-nav'][aria-pressed='true']");
+    await expect(chosen).toHaveCount(0);
+    const before = await settled(page, viewer);
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", points: (P & { id: number })[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    const a = await toScreen(viewer, canvas, 110, 20), b = await toScreen(viewer, canvas, 300, 200); // Field 2, empty page
+    await send("touchStart", [{ ...a, id: 1 }]);
+    await send("touchStart", [{ ...a, id: 1 }, { ...b, id: 2 }]);
+    for (let i = 1; i <= 8; i++) await send("touchMove", [{ x: a.x - 4 * i, y: a.y, id: 1 }, { x: b.x + 6 * i, y: b.y + 4 * i, id: 2 }]);
+    const rest = { x: b.x + 48, y: b.y + 32 };
+    await send("touchEnd", [{ x: a.x - 32, y: a.y, id: 1 }]); // the first finger leaves first
+    for (let i = 1; i <= 4; i++) await send("touchMove", [{ x: rest.x + 6 * i, y: rest.y + 4 * i, id: 2 }]);
+    await send("touchEnd", []);
+    await frame(page);
+    expect((await readView(viewer)).scale, "control: the pinch zoomed").toBeGreaterThan(before.scale * 1.1);
+    await expect(chosen).toHaveCount(0);
+    await expect(unsaved).toHaveCount(0);
+    await expect(draft).toBeDisabled();
   });
 });
 

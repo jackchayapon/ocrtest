@@ -126,3 +126,23 @@ test("history stays a table on desktop", async ({ page }) => {
   await page.screenshot({ path: "test-results/history-responsive/history-1440.png", fullPage: true });
   expect(writes).toEqual([]);
 });
+
+// MET-10: a CER in the History list that was not calculated under Evaluation Contract v1 says so;
+// a v1 score (every older record) is shown exactly as before.
+test("history names the Evaluation Contract of a score that is not v1", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtures(page);
+  const v2 = { cer: 0.5, contract_version: 2, contract_revision: 2 }, old = { cer: 0.5, contract_version: 2 };
+  const whole = (i: number, evaluation: object | null) => ({ ...record(i), workflow: "global", evaluation_mode: "whole_document",
+    runs: [{ ...record(i).runs[0], document_evaluation: evaluation }] });
+  await page.route("**/api/history*", (route) => route.fulfill({ json: [record(1), whole(2, v2), whole(3, old), whole(4, { cer: 0.125 })] }));
+  await page.goto("/history");
+  const row = (i: number) => page.locator("tr, article, li").filter({ hasText: `เอกสารทดสอบชื่อยาวมาก-${i}-scan` }).last();
+  await expect(row(2)).toContainText("CER 12.5%");
+  await expect(row(2).getByTestId("history-contract")).toHaveText("· Evaluation Contract v2");
+  await expect(row(3).getByTestId("history-contract")).toContainText("v2 สูตรเดิม (revision 1)");
+  await expect(row(1)).toContainText("CER 12.5%");
+  await expect(row(1).getByTestId("history-contract")).toHaveCount(0);
+  await expect(row(4).getByTestId("history-contract")).toHaveCount(0);
+  await expect(page.getByTestId("history-contract")).toHaveCount(2);
+});

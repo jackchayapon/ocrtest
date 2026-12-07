@@ -96,3 +96,25 @@ test("detail dialog: metrics, then counts, then one GT/OCR block and an expandab
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
 });
+
+// ARC-8 (reported as unconfirmed): a part of the result that could not be evaluated is named with
+// its reason in the detail dialog as well, next to the parts that were.
+test("detail dialog names the parts that were not evaluated, with the reason", async ({ page }) => {
+  await mockUX(page, 4, { groundTruth: true });
+  await page.route("**/api/test-cases/ux-case/error-summary**", (route) => {
+    const pipeline = new URL(route.request().url()).searchParams.get("pipeline_id");
+    const stats = { character_edits: 0, substitution: 0, deletion: 0, insertion: 0, characters: [], confusion_pairs: [] };
+    const scope = (state: string, field_index: number) => ({ state, field_index, global_field_id: `f${field_index}`, roi: null, display_ground_truth: "ก", display_ocr_text: "ก", details: [] });
+    return route.fulfill({ json: { document_id: "ux-doc", page_number: null, test_case_id: "ux-case", evaluation_mode: "per_field", pipelines: [{
+      pipeline_id: pipeline, pipeline_name: `Pipeline ${pipeline}`, statistics: stats, evaluated_scopes: 1, total_scopes: 4,
+      scopes: [scope("ready", 1), scope("outdated", 2), scope("no_confirmed_gt", 3), scope("alignment_unavailable", 4)] }] } });
+  });
+  await page.goto("/workflow/ux-case/ground-truth");
+  await page.getByTestId("comparison-row-f2").getByTestId("global-metrics-p1").getByRole("button", { name: "ดูสถิติอักขระ", exact: true }).click();
+  const summary = page.getByRole("dialog").getByRole("region", { name: "สรุปข้อผิดพลาดในการอ่านตัวอักษร" });
+  await expect(summary).toContainText("ประเมิน 1/4 ส่วน");
+  await expect(summary).toContainText("Field 2: ผลประเมินล้าสมัย — กรุณาคำนวณใหม่");
+  await expect(summary).toContainText("Field 3: ยังไม่มี Ground Truth ที่ยืนยัน");
+  await expect(summary).toContainText("Field 4: ไม่สามารถสร้าง alignment ที่ตรงกับผลประเมินเดิมได้");
+  await expect(summary.getByTestId("error-free-scope")).toHaveCount(1); // only the part that was evaluated
+});
