@@ -4,7 +4,7 @@ import { percent } from "@/components/MatrixTable";
 import type { AnalyticsSummary } from "@/types";
 
 /** Results scored under the other Evaluation Contract are left out, never averaged in: say so. */
-export function ContractCohortNotice({summary}: {summary: Pick<AnalyticsSummary, "contract_version" | "other_contract_results" | "superseded_results">}) {
+export function ContractCohortNotice({summary}: {summary: {contract_version?: number; other_contract_results?: number; superseded_results?: number}}) {
   const other = summary.other_contract_results ?? 0, superseded = Math.min(summary.superseded_results ?? 0, other);
   const shown = summary.contract_version ?? 1, otherVersion = shown === 2 ? 1 : 2;
   if (other <= 0) return null;

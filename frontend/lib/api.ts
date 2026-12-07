@@ -138,7 +138,9 @@ export const getAnalyticsPipelines = (signal?: AbortSignal) => request<import("@
 export const getAnalysisGroups = (dimension: "document-types" | "categories", filters?: QueryFilters) => request<import("@/types").AnalyticsGroup[]>(`/analytics/${dimension}${query(filters)}`);
 export const getCategoryAnalytics = (filters?: QueryFilters) => request<CategoryAnalytics[]>(`/analytics/categories${query(filters)}`);
 export type ErrorGroup = { pipeline_id: string; error_type: string; ground_truth_unit: string | null; ocr_unit: string | null; count: number; test_case_count: number; cases: { id: string; document_id: string; filename: string; page_number: number | null; categories: string[] }[] };
-export const getErrorAnalysis = (params: URLSearchParams) => request<{ total: number; items: ErrorGroup[] }>(`/analytics/errors?${params}`);
+// One Evaluation Contract cohort per answer; the server reports how many results it left out.
+export type ErrorAnalysis = { total: number; items: ErrorGroup[]; contract_version?: number; other_contract_results?: number; superseded_results?: number };
+export const getErrorAnalysis = (params: URLSearchParams) => request<ErrorAnalysis>(`/analytics/errors?${params}`);
 // REQ-12 confidence vs correctness (read-only). One population = pipeline × level × document type.
 export type CalibrationBin = { lower: number; upper: number; count: number; mean_confidence: number | null; accuracy: number | null };
 export type CalibrationPolicy = { target_risk: number; selection_count: number; evaluation_count: number; threshold: number | null; evaluation_coverage: number | null; evaluation_risk: number | null; evaluation_accepted: number | null; reason?: string };
