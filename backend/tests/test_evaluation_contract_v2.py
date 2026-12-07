@@ -367,8 +367,9 @@ def test_snapshot_without_marker_is_v1_and_v2_marker_is_only_written_for_v2():
         field_snapshot,
         snapshot_contract_version,
     )
-    v1 = document_snapshot({"cer": 0}, aligned={"fixed_gt": True}, field_ids=[], evaluated_at="t")
-    v2 = document_snapshot({"cer": 0}, aligned={"contract_version": 2}, field_ids=[], evaluated_at="t")
+    texts = {"prediction": "a", "ground_truth_raw": "a"}
+    v1 = document_snapshot({"cer": 0}, aligned={"fixed_gt": True, **texts}, field_ids=[], evaluated_at="t")
+    v2 = document_snapshot({"cer": 0}, aligned={"contract_version": 2, **texts}, field_ids=[], evaluated_at="t")
     none = field_snapshot({"cer": 0}, aligned=None, field_id="f", evaluated_at="t")
     assert "contract_version" not in v1 and "contract_version" not in none
     assert snapshot_contract_version(v1) == 1 and snapshot_contract_version(v2) == 2

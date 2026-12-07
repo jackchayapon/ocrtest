@@ -1,6 +1,7 @@
-"""Compact evaluation snapshots: no text is persisted, every reader returns what it
-returned for the self-contained snapshots written by f0eab16..fd5e43c, and those
-historical snapshots keep reading exactly as stored."""
+"""Compact evaluation snapshots: an evaluation without a confirmed correspondence persists no
+text; an aligned one carries the copies the release before V3 reads (rollback compatibility,
+ARC-1). Every reader returns what it returned for the self-contained snapshots written by
+f0eab16..fd5e43c, and those historical snapshots keep reading exactly as stored."""
 import copy
 
 import pytest
@@ -101,7 +102,7 @@ def runs_by_id(payload):
     return {r["id"]: r for r in payload["runs"]}
 
 
-def test_aligned_snapshot_persists_no_text_and_every_reader_is_unchanged(
+def test_aligned_snapshot_keeps_the_pre_v3_text_keys_and_every_reader_is_unchanged(
         client, document, registered_catalog, settings, gateway):
     root, field, run_id, payload = setup_case(client, document, settings)
     case_id = root.rsplit("/", 1)[1]
@@ -115,10 +116,14 @@ def test_aligned_snapshot_persists_no_text_and_every_reader_is_unchanged(
     saved = stored(settings, case_id)
     aligned = saved[run_id]
     assert aligned["document"]["alignment_applied"] is True
-    assert not TEXT_KEYS & aligned["document"].keys()
+    # Exactly what fd5e43c stored for an aligned evaluation (its readers index these keys).
+    assert {k: aligned["document"][k] for k in ("prediction", "ground_truth_raw", "line_confidences")} == {
+        k: alignment[k] for k in ("prediction", "ground_truth_raw", "line_confidences")}
     (field_evaluation,) = aligned["fields"].values()
     assert field_evaluation["alignment_applied"] is True
-    assert not TEXT_KEYS & field_evaluation.keys()
+    assert field_evaluation["prediction"] == alignment["prediction"]
+    assert field_evaluation["source_ground_truth"] == "A\nB\nmissing"  # the Field's own GT
+    assert "ground_truth_raw" not in field_evaluation and "line_confidences" not in field_evaluation
     expected = compact_comparison(alignment["prediction"], alignment["ground_truth_raw"])
     assert expected["cer"] > 0  # a degenerate all-correct fixture could not detect a wrong source text
     for key in METRICS:

@@ -106,7 +106,10 @@ def save_alignment_v2(case, data, _reference, source):
             value = box.get("confidence") if isinstance(box, dict) else None
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 1:
                 confidence[f"{field.id}:{index}"] = value
-    snapshot = dict(contract_version=2, references=[r.model_dump() for r in data.references], fixed_gt=True,
+    # fixed_gt is the v1 confirmation marker. A v2 correspondence is not a v1 confirmation: with
+    # False, the release before V3 (which knows only v1) treats it as "not confirmed" instead of
+    # reading v1 keys it does not have or scoring its texts with the v1 rule (docs/rollback-v3.md).
+    snapshot = dict(contract_version=2, references=[r.model_dump() for r in data.references], fixed_gt=False,
                     text_only=not result["geometry_available"], geometry_available=result["geometry_available"],
                     prediction_units=result["prediction_units"],
                     links=result["links"], declared_extra=result["declared_extra"], basis_counts=result["basis_counts"],
@@ -129,7 +132,7 @@ def aligned_prediction(case, run, fallback):
     alignment = (getattr(case, "full_image_alignment", None) or {}).get(str(run.id))
     if not alignment or not is_full_image(case):
         return fallback
-    if not alignment.get("fixed_gt"):
+    if not alignment.get("fixed_gt") and alignment.get("contract_version") != 2:
         raise AppError("Confirm Pipeline Field IDs against the fixed GT again before calculating", 409)
     if alignment["source_ground_truth"] != (case.ground_truth_raw or "").replace("\r\n", "\n").replace("\r", "\n"):
         raise AppError("GT changed; confirm the full-image correspondence again or clear it before calculating", 409)
@@ -191,7 +194,7 @@ def review_alignments(case, session):
         boxes = detection_boxes(run)
         stored = (case.full_image_alignment or {}).get(str(run.id))
         if stored and stored.get("contract_version") == 2:
-            valid = bool(stored.get("fixed_gt") and stored.get("references") == refs
+            valid = bool(stored.get("references") == refs
                          and stored.get("source_ground_truth") == "\n".join(r["text"] for r in refs)
                          and covers_output(run, [dict(text=stored.get("prediction") or "")]))
             units = stored.get("units") or []

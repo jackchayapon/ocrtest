@@ -1,9 +1,9 @@
-"""Compact evaluation snapshots: persist decisions and metrics, never copies of text.
+"""Compact evaluation snapshots: persist decisions and metrics, not copies of source text.
 
-A persisted whole-document or per-field evaluation snapshot must not duplicate OCR or
-Ground Truth text. Every text it was computed from stays recoverable from its source row
-for as long as the snapshot exists, because each writer that changes a source also clears
-the snapshot:
+A persisted whole-document or per-field evaluation snapshot of an evaluation without a confirmed
+correspondence does not duplicate OCR or Ground Truth text. Every text it was computed from stays
+recoverable from its source row for as long as the snapshot exists, because each writer that
+changes a source also clears the snapshot:
 
 * OCR text: runs and their fields are immutable once written.
 * Ground Truth: saving a different document or field GT clears the dependent evaluation.
@@ -13,6 +13,12 @@ the snapshot:
 Snapshots written before this contract (commits f0eab16..fd5e43c) carry their own
 ``prediction`` / ``ground_truth_raw`` / ``line_confidences`` / ``source_ground_truth``
 copies. They are read as stored and are never rewritten.
+
+Rollback compatibility (one release): a snapshot scored through a confirmed full-image
+correspondence still carries the copies the release before V3 (fd5e43c) wrote for it. That release
+reads ``snapshot["prediction"]`` of every aligned snapshot and answers 500 without it. The copies
+are the texts of the confirmed correspondence, so every reader here returns the same values with
+or without them. See docs/rollback-v3.md; remove once a rollback to fd5e43c is no longer supported.
 """
 from app.services.correspondence_scoring import SCORING_REVISION, alignment_pairs, grouped_compact
 from app.services.field_service import compact_comparison
@@ -21,7 +27,8 @@ from app.services.global_order import canonical_document_text
 # Evaluation Contract of a stored evaluation, as used for analytics cohorts.
 SUPERSEDED = 0  # v2 scored with scoring revision 1: kept as stored, in no cohort until recalculated
 
-# Keys that must never be persisted in a new snapshot (copies of source text).
+# Copies of source text. Never persisted in a new snapshot of an evaluation without a confirmed
+# correspondence; an aligned snapshot carries them for rollback compatibility (module docstring).
 TEXT_KEYS = frozenset({"prediction", "ground_truth_raw", "line_confidences", "source_ground_truth"})
 
 
@@ -69,8 +76,14 @@ def score(aligned, prediction, reference, *, sequence):
 
 
 def scored_pairs(snapshot, alignment):
-    """[(prediction, reference)] groups a grouped snapshot was scored from, else None."""
-    return alignment_pairs(alignment) if grouped(snapshot) and alignment is not None else None
+    """[(prediction, reference)] groups a grouped snapshot was scored from, else None. The groups
+    are the lines of the confirmed correspondence; a whole-document snapshot carries the same two
+    texts itself (rollback compatibility), which serve when the correspondence was not loaded."""
+    if not grouped(snapshot):
+        return None
+    if alignment is None and {"prediction", "ground_truth_raw"} <= snapshot.keys():
+        alignment = snapshot
+    return alignment_pairs(alignment) if alignment is not None else None
 
 
 def _mark(snapshot, aligned):
@@ -85,14 +98,20 @@ def document_snapshot(comparison, *, aligned, field_ids, evaluated_at):
     only for v2, so a v1 snapshot is byte-for-byte what v1 always wrote."""
     snapshot = {**comparison, "alignment_applied": bool(aligned), "mode": "whole_document",
                 "global_field_ids": field_ids, "evaluated_at": evaluated_at}
+    if aligned:  # what fd5e43c stored for an aligned evaluation and reads back (rollback compatibility)
+        snapshot.update(prediction=aligned["prediction"], ground_truth_raw=aligned["ground_truth_raw"],
+                        line_confidences=aligned.get("line_confidences"))
     return _mark(snapshot, aligned)
 
 
-def field_snapshot(comparison, *, aligned, field_id, evaluated_at):
-    """Per-field snapshot to persist. ``alignment_applied`` is present only when true."""
+def field_snapshot(comparison, *, aligned, field_id, evaluated_at, source_ground_truth=None):
+    """Per-field snapshot to persist. ``alignment_applied`` is present only when true.
+    ``source_ground_truth`` is the Field's own GT (the prediction row holds the aligned reference)."""
     snapshot = {**comparison, "mode": "per_field", "global_field_id": field_id, "evaluated_at": evaluated_at}
     if aligned:
         snapshot["alignment_applied"] = True
+        # fd5e43c reads both keys of a per-field evaluation scored through a correspondence.
+        snapshot.update(prediction=aligned["prediction"], source_ground_truth=source_ground_truth)
     return _mark(snapshot, aligned)
 
 

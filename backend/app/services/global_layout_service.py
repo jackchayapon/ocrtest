@@ -332,6 +332,7 @@ class GlobalLayoutService:
                         aligned=aligned,
                         field_id=field.id,
                         evaluated_at=stamp.isoformat(),
+                        source_ground_truth=field.ground_truth_raw,
                     )
                 field.confirmed_at = stamp
         case.evaluation_mode = data.mode

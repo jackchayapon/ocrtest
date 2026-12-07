@@ -22,6 +22,7 @@ from app.services.evaluation_snapshot import (
     document_texts,
     field_prediction,
     field_uses_alignment,
+    grouped,
     run_contract_version,
     scored_pairs,
     snapshot_contract_version,
@@ -252,10 +253,12 @@ class EvaluationInsightsService:
             pipelines=[],
         )
         globals_by_id = {f["id"]: f for f in globals_}
-        # Compact snapshots store no text. Fetch the confirmed full-image correspondence
-        # text only for runs scored through one; historical snapshots carry their own copy.
+        # Fetch the confirmed full-image correspondence text only for runs scored through one and
+        # only when the snapshot does not carry its own copy. A per-field grouped (v2) evaluation
+        # always needs it: its snapshot has the prediction but not the aligned reference.
         def needs_alignment(snapshot):
-            return bool(snapshot) and bool(snapshot.get("alignment_applied")) and "prediction" not in snapshot
+            return bool(snapshot) and bool(snapshot.get("alignment_applied")) and (
+                "prediction" not in snapshot or (grouped(snapshot) and "ground_truth_raw" not in snapshot))
         alignments = self.repository.aligned_texts(case_id, [
             run["id"] for run in runs
             if needs_alignment(run["document_evaluation"]) or any(
