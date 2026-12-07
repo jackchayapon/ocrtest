@@ -5,7 +5,10 @@ import type { AnalyticsSummary } from "@/types";
 
 export default function AnalyticsKpis({summary}: {summary: AnalyticsSummary}) {
   const lowest = summary.lowest_cer, fastest = summary.fastest;
-  return <div className="stat-grid" aria-label="KPI ตามขอบเขตตัวกรองร่วม">
+  const other = summary.other_contract_results ?? 0;
+  return <>{other > 0 && <p role="status" className="notice-banner" data-testid="contract-cohort-notice">
+    มี {other} ผลที่คำนวณด้วยสัญญาการประเมินคนละเวอร์ชัน (Evaluation Contract v{summary.contract_version === 2 ? 1 : 2}) จึงไม่นำมาเฉลี่ยรวมในหน้านี้ · หน้านี้แสดงเฉพาะ v{summary.contract_version ?? 1}</p>}
+  <div className="stat-grid" aria-label="KPI ตามขอบเขตตัวกรองร่วม">
     <Stat label="ชุดทดสอบในขอบเขตนี้" value={summary.test_cases} note={`${summary.latest_results} ผล Pipeline ล่าสุด · รวมชุดที่ยังไม่รัน`} />
     <Stat label="ผล Pipeline ที่ประเมินแล้ว" value={summary.evaluated_results}
       note={`จาก ${summary.evaluated_cases} ชุดทดสอบ · Coverage ${percent(summary.coverage)}`} />
@@ -22,5 +25,5 @@ export default function AnalyticsKpis({summary}: {summary: AnalyticsSummary}) {
     </div>
     <Stat label="Pipeline ที่เร็วที่สุด ↓" value={fastest ? `${(fastest.avg_time_ms! / 1000).toFixed(1)} วินาที / ชุดทดสอบ` : "ข้อมูลยังไม่พอเปรียบเทียบ"}
       note={fastest ? `${fastest.pipeline_name}${fastest.retired ? " · เก็บถาวร" : ""} · ${fastest.timed_runs} runs สำเร็จ · เกณฑ์ ≥${summary.minimum_samples}` : `${summary.fastest_progress}/${summary.minimum_samples} ครั้ง · ต้องมีผลสำเร็จที่วัดเวลาได้อย่างน้อย ${summary.minimum_samples}`} />
-  </div>;
+  </div></>;
 }

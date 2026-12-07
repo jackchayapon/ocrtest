@@ -125,13 +125,13 @@ export default function GlobalWorkspace({initialCase,stage}:{initialCase:TestCas
  {stage==="ground-truth"&&<SafeDebugPanel/>}
  {alignmentOpen&&<LargeDialog title="จัดตำแหน่ง Ground Truth สำหรับรูปเต็ม" onClose={()=>{if(!alignmentDirty&&!busy)setAlignmentOpen(false);}}>
   <FullImageAlignment saved={saved} runs={latestRuns} text={documentGT} busy={busy} onDirty={setAlignmentDirty} initialRunId={alignmentStart}
-   onConfirm={async(runId,references,overrides,textOnly)=>{
+   onConfirm={async(runId,references,overrides,textOnly,v2)=>{
     setBusy(true);try{
      const text=documentGT;
      const updated=fields.map(f=>({...f,ground_truth_raw:text}));
      const draft=await api.saveGlobalGTBatch(saved.id,updated,text,mode);
      adopt(draft);setDocumentGT(text);
-     adopt(await api.saveFullImageAlignment(saved.id,{run_id:runId,references,overrides,confirmed_gt:true,text_only:textOnly}));
+     adopt(await api.saveFullImageAlignment(saved.id,v2?{run_id:runId,references,overrides:[],confirmed_gt:true,contract_version:2,links:v2.links,extra_box_ids:v2.extra}:{run_id:runId,references,overrides,confirmed_gt:true,text_only:textOnly}));
      if(pendingCalculation){const review=await api.getAlignmentReview(saved.id);if(review.ready)setCalculationPrompt(true);}
     }finally{setBusy(false);}
    }} onClear={async runId=>{setBusy(true);try{adopt(await api.clearFullImageAlignment(saved.id,runId));}finally{setBusy(false);}}}/>

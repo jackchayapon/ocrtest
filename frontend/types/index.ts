@@ -88,6 +88,7 @@ export type AnalyticsSummary = {
   test_cases: number; history_cases: number; latest_results: number; evaluated_results: number;
   evaluated_cases: number; evaluated_pipelines: number; coverage: number | null;
   minimum_samples: number; fastest_progress: number; fastest: MatrixRow | null; lowest_cer_ties: number;
+  contract_version?: 1 | 2; other_contract_results?: number;
   lowest_cer: null | {cer: number; pipeline_id: string; pipeline_name: string; retired: boolean;
     run_id: string; test_case_id: string; filename: string; page_number: number | null;
     evaluated_at: string; date_source: "evaluation" | "metric" | "run"; evaluation_mode: string; href: string};

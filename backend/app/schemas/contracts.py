@@ -201,6 +201,9 @@ class BenchmarkFilters(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     document: UUID | None = None
+    # Evaluation Contract cohort. Results scored under different contracts are never averaged
+    # together; v1 (every result recorded before v2) is the default cohort.
+    contract_version: int = Field(default=1, ge=1, le=2)
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -232,6 +235,7 @@ class ErrorFilters(BaseModel):
     text_kind: Literal["raw", "final"] = "final"
     test_case_id: UUID | None = None
     document: UUID | None = None
+    contract_version: int = Field(default=1, ge=1, le=2)  # same cohort rule as BenchmarkFilters
 
 
 class DatasetExport(InputModel):

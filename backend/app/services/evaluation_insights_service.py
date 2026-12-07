@@ -16,7 +16,12 @@ from app.services.character_statistics import (
     character_identity,
     character_statistics,
 )
-from app.services.evaluation_snapshot import document_texts, field_prediction, field_uses_alignment
+from app.services.evaluation_snapshot import (
+    document_texts,
+    field_prediction,
+    field_uses_alignment,
+    snapshot_contract_version,
+)
 from app.services.field_service import compact_comparison
 from app.services.metrics_service import normalize_text
 from app.services.thai_error_explanations import explain_event, explain_events
@@ -362,9 +367,14 @@ class EvaluationInsightsService:
                     else "not_evaluated",
                     evaluated_scopes=len(eligible),
                     total_scopes=len(scopes),
+                    # Evaluation Contract of the stored scores (absent marker = v1).
+                    contract_version=max([snapshot_contract_version(run["document_evaluation"])] + [
+                        snapshot_contract_version(f["evaluation"]) for f in predictions
+                        if f["pipeline_run_id"] == run["id"]]),
                     scopes=scopes,
                 )
             )
+        result["contract_versions"] = sorted({p["contract_version"] for p in result["pipelines"]})
         return result
 
     @staticmethod

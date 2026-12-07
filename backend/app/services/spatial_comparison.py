@@ -19,6 +19,13 @@ def detection_boxes(run):
     return boxes
 
 
+def text_lines(run):
+    """v2 without detector geometry (C2-5): the stored OCR lines in stored order, no coordinates."""
+    lines = (run.final_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return [dict(id=f"line:{index}", bbox=None, text=text, order=index + 1)
+            for index, text in enumerate(lines) if text.strip()]
+
+
 def overlap(a, b):
     intersection = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
     small = min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1]))
@@ -38,6 +45,8 @@ def compare_spatial(case, data):
     boxes = detection_boxes(run)
     if len(boxes) > 128 or sum(len(b["text"]) for b in boxes) > 32768:
         raise AppError("Spatial comparison exceeds document limits", 422)
+    if data.contract_version == 2:
+        return compare_v2(run, refs, boxes or text_lines(run), data)
     ref_ids, box_ids = {r.id for r in refs}, {b["id"] for b in boxes}
     if any(o.box_id not in box_ids or o.reference_id is not None and o.reference_id not in ref_ids for o in data.overrides):
         raise AppError("Unknown box or reference in override", 422)
@@ -80,3 +89,55 @@ def compare_spatial(case, data):
                 spatial_metrics=compact_comparison(positioned, reference) if data.confirmed_gt and boxes and not ambiguous else None,
                 gt_confirmed=data.confirmed_gt,
                 order_source="stored_ocr_order", overlap_threshold=.5)
+
+
+def v2_links(refs, boxes, data):
+    """Links to score under v2: the request's links (basis decided here), or the geometry-certain
+    links when the request sends no list. Returns (references, links, proposal_result)."""
+    from app.services import alignment_v2
+    references = [dict(id=r.id, text=r.text, roi=r.roi.model_dump() if r.roi else None) for r in refs]
+    proposed = alignment_v2.propose(references, boxes)
+    if data.links is not None:
+        links = []
+        for link in data.links:
+            item = dict(box_ids=list(link.box_ids), reference_ids=list(link.reference_ids))
+            item["basis"] = alignment_v2.classify_basis(item, proposed)
+            boxes_n, refs_n = len(item["box_ids"]), len(item["reference_ids"])
+            item["kind"] = ("merge_split" if boxes_n > 1 and refs_n > 1 else "merge" if refs_n > 1
+                            else "split" if boxes_n > 1 else "one_to_one")
+            links.append(item)
+    else:
+        links = proposed["links"]
+    alignment_v2.validate_links(links, references, boxes)
+    box_ids = {b["id"] for b in boxes}
+    linked = {b for link in links for b in link["box_ids"]}
+    if any(b not in box_ids for b in data.extra_box_ids):
+        raise AppError("Unknown box in declared extra boxes", 422)
+    if linked & set(data.extra_box_ids):
+        raise AppError("A detected box cannot be both linked and declared extra", 422)
+    return references, links, proposed
+
+
+def compare_v2(run, refs, boxes, data):
+    """Evaluation Contract v2 preview: proposals, the links that would be scored and the units."""
+    from app.services import alignment_v2
+    references, links, proposed = v2_links(refs, boxes, data)
+    decided = {b for link in links for b in link["box_ids"]} | set(data.extra_box_ids)
+    pending = [p for p in proposed["proposals"] if not set(p["box_ids"]) & decided]
+    units = alignment_v2.evaluation_units(links, references, boxes)
+    unresolved = [b for b in proposed["unresolved"] if b not in decided]
+    complete = not pending and not unresolved
+    rows = [dict(**unit, ground_truth=reference, prediction=prediction,
+                 metrics=compact_comparison(prediction, reference) if data.confirmed_gt and complete else None)
+            for prediction, reference, unit in units]
+    reference_doc = "\n".join(r.text for r in refs)
+    prediction_doc = "\n".join(prediction for prediction, _, _ in units)
+    return dict(run_id=str(run.id), contract_version=alignment_v2.CONTRACT_VERSION,
+                geometry_available=proposed["geometry_available"], boxes=boxes, links=links,
+                proposals=proposed["proposals"], pending=pending, unresolved=unresolved, rows=rows,
+                declared_extra=list(data.extra_box_ids),
+                basis_counts=alignment_v2.basis_counts(links), complete=complete,
+                missing=sum(u["kind"] == "missing" for _, _, u in units),
+                extra=sum(u["kind"] == "extra" for _, _, u in units),
+                document_metrics=compact_comparison(prediction_doc, reference_doc) if data.confirmed_gt and complete else None,
+                gt_confirmed=data.confirmed_gt, overlap_threshold=alignment_v2.OVERLAP_THRESHOLD)

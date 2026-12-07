@@ -4,7 +4,7 @@ import type { Category, CategoryAnalytics, Document, EvaluationMode, GlobalField
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
-export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
+export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean;contract_version?:1|2;links?:import('@/types/spatial-comparison').SpatialLink[];extra_box_ids?:string[]})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
 export const getAlignmentReview=(id:string)=>request<import('@/types/spatial-comparison').AlignmentReview>(`/test-cases/${id}/alignment-review`);
 export const clearFullImageAlignment=(id:string,runId:string)=>request<TestCase>(`/test-cases/${id}/full-image-alignment/${runId}`,{method:'DELETE'});
 export const getFullImageReferences=(id:string)=>request<{references:import('@/types/spatial-comparison').SpatialReference[];geometry_available:boolean}>(`/test-cases/${id}/full-image-alignment`);
@@ -77,6 +77,7 @@ export const testConnection = (id: string) => request<{ status: string; message:
 export const uploadDocument = (file: File, documentTypeId?: string,signal?:AbortSignal) => { const form = new FormData(); form.set("file", file); if(documentTypeId)form.set("document_type_id",documentTypeId); return request<Document>("/documents", { method: "POST", body: form,signal }); };
 export const createTestCase = (input: TestCaseInput) => request<TestCase>("/test-cases", { method: "POST", body: JSON.stringify(input) });
 export const getTestCase = (id: string) => request<TestCase>(`/test-cases/${id}`);
+export const compareSpatialV2 = (id:string, data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];links:import('@/types/spatial-comparison').SpatialLink[]|null;extra_box_ids:string[];confirmed_gt:boolean}) => request<import('@/types/spatial-comparison').SpatialResultV2>(`/test-cases/${id}/spatial-comparison`,{method:'POST',body:JSON.stringify({...data,contract_version:2})});
 export const compareSpatial = (id:string, data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean}) => request<import('@/types/spatial-comparison').SpatialResult>(`/test-cases/${id}/spatial-comparison`,{method:'POST',body:JSON.stringify(data)});
 export const deleteTestCase = (id: string) => request<void>(`/test-cases/${id}`, { method: "DELETE" });
 

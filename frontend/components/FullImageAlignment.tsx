@@ -8,9 +8,11 @@ import type {SpatialReference,SpatialOverride,SpatialResult,AlignmentCheck} from
 import {assetUrl,compareSpatial,getFullImageReferences,getAlignmentReview} from '@/lib/api';
 import {resultPreviewBoxes} from '@/lib/result-preview';
 import {pipelineLabel} from '@/lib/i18n/th';
+import FullImageAlignmentV2 from './FullImageAlignmentV2';
+import type {SpatialLink} from '@/types/spatial-comparison';
 const DocumentViewer=dynamic(()=>import('./DocumentViewer'),{ssr:false});
-type Props={saved:TestCase;runs:PipelineRun[];text:string;busy:boolean;initialRunId?:string;onConfirm:(runId:string,refs:SpatialReference[],overrides:SpatialOverride[],textOnly?:boolean)=>Promise<void>;onClear:(runId:string)=>Promise<void>;onDirty:(dirty:boolean)=>void};
-const reasons:Record<string,string>={matched:'ตำแหน่งตรง',mismatch:'ตำแหน่งไม่ตรง ต้องแก้',confirm_gaps:'ต้องยืนยันกรอบขาด/เกิน',gaps_confirmed:'ยืนยันกรอบขาด/เกินแล้ว',geometry_unavailable:'ตรวจตำแหน่งไม่ได้ ต้องยืนยันข้อความ',text_only_confirmed:'ยืนยันเทียบข้อความ (ไม่มีพิกัดครบ)',stale_alignment:'GT เปลี่ยน ต้องยืนยันใหม่'};
+type Props={saved:TestCase;runs:PipelineRun[];text:string;busy:boolean;initialRunId?:string;onConfirm:(runId:string,refs:SpatialReference[],overrides:SpatialOverride[],textOnly?:boolean,v2?:{links:SpatialLink[];extra:string[]})=>Promise<void>;onClear:(runId:string)=>Promise<void>;onDirty:(dirty:boolean)=>void};
+const reasons:Record<string,string>={matched:'ตำแหน่งตรง',mismatch:'ตำแหน่งไม่ตรง ต้องแก้',confirm_gaps:'ต้องยืนยันกรอบขาด/เกิน',gaps_confirmed:'ยืนยันกรอบขาด/เกินแล้ว',geometry_unavailable:'ตรวจตำแหน่งไม่ได้ ต้องยืนยันข้อความ',text_only_confirmed:'ยืนยันเทียบข้อความ (ไม่มีพิกัดครบ)',stale_alignment:'GT เปลี่ยน ต้องยืนยันใหม่',v2_confirmed:'ยืนยันแล้ว (สัญญา v2)'};
 
 export default function FullImageAlignment(props:Props){
  const runs=props.runs.filter(r=>r.status==='success');
@@ -18,6 +20,10 @@ export default function FullImageAlignment(props:Props){
  const [checks,setChecks]=useState<AlignmentCheck[]>([]),[reviewError,setReviewError]=useState('');
  const [dirty,setDirty]=useState(false),[seed,setSeed]=useState<SpatialReference[]|null>(null),[error,setError]=useState('');
  const run=runs.find(r=>r.id===runId)??runs[0];
+ // Evaluation contract per run: v1 stays the default; v2 is chosen explicitly for a case and run.
+ const [contracts,setContracts]=useState<Record<string,1|2>>({});
+ const contract:1|2=run?contracts[run.id]??(props.saved.full_image_alignment?.[run.id]?.contract_version===2?2:1):1;
+ const setContract=(value:1|2)=>{if(run)setContracts(c=>({...c,[run.id]:value}));};
  useEffect(()=>{let cancelled=false;getAlignmentReview(props.saved.id).then(review=>{if(!cancelled){setChecks(review.pipelines);setReviewError('');}}).catch(e=>{if(!cancelled)setReviewError(e instanceof Error?e.message:'ตรวจ Pipeline ไม่สำเร็จ');});return()=>{cancelled=true;};},[props.saved]);
  function status(id:string){const check=checks.find(c=>c.run_id===id);const edited=dirty&&id===run?.id||props.text!==(props.saved.ground_truth_raw??'');return {ready:!edited&&!!check?.ready,label:edited?'มีการแก้ไข ต้องยืนยัน':check?reasons[check.reason]??check.reason:'กำลังตรวจ'};}
  useEffect(()=>{let cancelled=false;getFullImageReferences(props.saved.id).then(data=>{
@@ -30,7 +36,12 @@ export default function FullImageAlignment(props:Props){
   <div className="grid gap-3 md:grid-cols-2" aria-label="สถานะตรวจ Pipeline">{[true,false].map(ready=><section key={String(ready)} className={`rounded-lg border p-3 ${ready?'border-green-300 bg-green-50':'border-red-300 bg-red-50'}`}><h3 className={`mb-3 font-semibold ${ready?'text-green-800':'text-red-800'}`}>{ready?'✓ Pipeline ที่ผ่านแล้ว':'✕ Pipeline ที่ต้องตรวจ / แก้ไข'}</h3><div className="flex flex-wrap gap-2">{runs.filter(r=>status(r.id).ready===ready).map(r=>{const s=status(r.id);return <button type="button" key={r.id} disabled={props.busy||dirty} aria-pressed={run?.id===r.id} data-testid={`alignment-status-${r.id}`} className={`rounded border bg-white px-3 py-2 text-sm ${s.ready?'border-green-500 text-green-800':'border-red-400 text-red-800'} ${run?.id===r.id?'ring-2 ring-indigo-400':''}`} onClick={()=>setRunId(r.id)}>{s.ready?'✓':'✕'} {pipelineLabel(r.pipeline_id,r.pipeline_name)} · {s.label}</button>;})}{!runs.some(r=>status(r.id).ready===ready)&&<p className="text-sm text-slate-500">ไม่มีรายการ</p>}</div></section>)}</div>
   {reviewError&&<p role="alert">{reviewError}</p>}
   {dirty&&<p className="text-amber-800">สลับ Field ID แล้ว กรุณายืนยันหรือยกเลิกก่อนเปลี่ยน Pipeline หรือปิด Preview</p>}
-  {error?<p role="alert">{error}</p>:!seed?<p role="status">กำลังโหลดกรอบ GT และตรวจตำแหน่ง…</p>:run?<Editor key={run.id} {...props} seed={seed} run={run} onDirty={value=>{setDirty(value);props.onDirty(value);}}/>:<p>ยังไม่มี Pipeline ที่รันสำเร็จ</p>}
+  {run&&<fieldset className="flex flex-wrap items-center gap-3 rounded border p-2 text-sm" disabled={props.busy||dirty}><legend className="px-1 font-semibold">สัญญาการประเมิน (Evaluation Contract)</legend>
+   <label><input type="radio" name="contract" checked={contract===1} onChange={()=>setContract(1)}/> v1 · จับคู่กรอบละหนึ่ง Field (เดิม)</label>
+   <label><input type="radio" name="contract" checked={contract===2} onChange={()=>setContract(2)}/> v2 · รองรับกรอบแยก/รวมบรรทัด/เลื่อนตำแหน่ง (ต้องยืนยัน)</label></fieldset>}
+  {error?<p role="alert">{error}</p>:!seed?<p role="status">กำลังโหลดกรอบ GT และตรวจตำแหน่ง…</p>:!run?<p>ยังไม่มี Pipeline ที่รันสำเร็จ</p>:contract===2?<FullImageAlignmentV2 key={`v2-${run.id}`} saved={props.saved} run={run} refs={seed} busy={props.busy}
+    onConfirm={(links,extra)=>props.onConfirm(run.id,seed,[],false,{links,extra})} onClear={()=>props.onClear(run.id)} onDirty={value=>{setDirty(value);props.onDirty(value);}}/>
+   :<Editor key={run.id} {...props} seed={seed} run={run} onDirty={value=>{setDirty(value);props.onDirty(value);}}/>}
  </section>;
 }
 

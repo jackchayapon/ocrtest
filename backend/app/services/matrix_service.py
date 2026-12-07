@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.db.models import DocumentType, PipelineRun
 from app.repositories.benchmark_repository import BenchmarkRepository
 from app.services import comparison_engine as comparison
+from app.services.evaluation_snapshot import snapshot_contract_version
 from app.services.metrics_service import normalize_text
 
 
@@ -28,9 +29,27 @@ class MatrixService:
 
     minimum_samples = 5
 
-    def __init__(self, session):
+    def __init__(self, session, contract_version=1):
         self.repository = BenchmarkRepository(session)
         self._configs = None
+        self.contract_version = contract_version
+        self.other_contract = set()  # (case, run) results left out because they belong to another contract
+
+    def cohort(self, filters):
+        self.contract_version = getattr(filters, "contract_version", 1)
+        return self
+
+    def cohort_evaluation(self, case, run):
+        return self.evaluation(case, run, self.contract_version, self.other_contract)
+
+    @staticmethod
+    def run_contract(case, run):
+        """Evaluation Contract of the stored scores of one run (absent marker = v1)."""
+        if case.workflow != "global":
+            return 1
+        if case.evaluation_mode == "whole_document":
+            return snapshot_contract_version(run.document_evaluation)
+        return max([1] + [snapshot_contract_version(f.evaluation) for f in run.fields if f.confirmed_at and f.evaluation])
 
     def configs(self):
         if self._configs is None:
@@ -57,9 +76,15 @@ class MatrixService:
         return pairs
 
     @staticmethod
-    def evaluation(case, run):
+    def evaluation(case, run, contract_version=None, excluded=None):
+        """Eligible scored result, or None. ``contract_version`` limits the result to one
+        Evaluation Contract cohort (None = no cohort rule); left-out results go to ``excluded``."""
         metric = next((m for m in run.metric_records if m.text_kind == "final"), None)
         if run.status != "success" or metric is None or metric.cer is None:
+            return None
+        if contract_version is not None and MatrixService.run_contract(case, run) != contract_version:
+            if excluded is not None:
+                excluded.add((case.id, run.id))
             return None
         dates = []
         if case.workflow == "global":
@@ -104,7 +129,7 @@ class MatrixService:
                 continue
             selected = [(c, r) for c, r in pairs if r.pipeline_id == identity["pipeline_id"]]
             successful = [r for _, r in selected if r.status == "success"]
-            metrics = [e[0] for c, r in selected if (e := self.evaluation(c, r))]
+            metrics = [e[0] for c, r in selected if (e := self.cohort_evaluation(c, r))]
             values = [m.cer for m in metrics]
             timed = [r for r in successful if r.processing_time_ms is not None]
             rows.append(dict(
@@ -125,7 +150,7 @@ class MatrixService:
         retired = {r["pipeline_id"]: r["retired"] for r in rows}
         candidates = []
         for case, run in pairs:
-            evaluation = self.evaluation(case, run)
+            evaluation = self.cohort_evaluation(case, run)
             if evaluation is None:
                 continue
             metric, date, source = evaluation
@@ -152,17 +177,20 @@ class MatrixService:
             fastest=timed[0] if timed else None, minimum_samples=self.minimum_samples,
             fastest_progress=max((r["timed_runs"] for r in rows), default=0),
             date_basis="test_case_created_at",
+            contract_version=self.contract_version,
+            other_contract_results=len({key for key in self.other_contract if key[0] in {c.id for c in cases}}),
         )
 
     def matrix(self, filters):
-        return self.aggregate(self.repository.cases(filters, analytics=True), filters.pipeline)
+        return self.cohort(filters).aggregate(self.repository.cases(filters, analytics=True), filters.pipeline)
 
     def summary(self, filters):
-        return {**self.summarize(self.repository.cases(filters, analytics=True), filters.pipeline),
+        return {**self.cohort(filters).summarize(self.repository.cases(filters, analytics=True), filters.pipeline),
                 "scope": filters.model_dump(mode="json")}
 
     def dashboard(self, filters, include_archived=False):
         """One request-owned cohort; never cache sensitive derived results across requests."""
+        self.cohort(filters)
         cases = self.repository.cases(filters, analytics=True)
         return {
             **self.summarize(cases, filters.pipeline),
@@ -184,6 +212,7 @@ class MatrixService:
         return list(current.values())
 
     def groups(self, filters, dimension):
+        self.cohort(filters)
         cases = self.repository.cases(filters, analytics=True)
         if dimension == "category":
             groups = [(c.code, c.display_name, [x for x in cases if any(t.code == c.code for t in x.categories)])
@@ -212,6 +241,7 @@ class MatrixService:
         from time import perf_counter
 
         start = perf_counter()
+        self.cohort(filters)
         if cases is None:
             cases = self.repository.cases(filters, analytics=True)
         enabled = {c.pipeline_id for c in self.configs() if c.enabled}
@@ -235,7 +265,7 @@ class MatrixService:
         for case, run in latest:
             record = records[case.id]
             record["runs"][run.pipeline_id] = run.status
-            if (evaluation := self.evaluation(case, run)):
+            if (evaluation := self.cohort_evaluation(case, run)):
                 record["confirmed_gt"] = True
                 record["points"][run.pipeline_id] = dict(cer=evaluation[0].cer, time_ms=run.processing_time_ms)
         data = list(records.values())
@@ -262,6 +292,7 @@ class MatrixService:
                                     documents=overall["documents"], decision=overall), *groups],
                       actions=comparison.actions(data, active, groups), latest_results=len(latest),
                       minimum_documents=comparison.MIN_PAIR_DOCS, tie_pp=comparison.PAIR_TIE_PP,
-                      bootstrap_samples=comparison.BOOTSTRAP_SAMPLES, statistical_unit="document")
+                      bootstrap_samples=comparison.BOOTSTRAP_SAMPLES, statistical_unit="document",
+                      contract_version=self.contract_version)
         result["computation_ms"] = (perf_counter() - start) * 1000
         return result

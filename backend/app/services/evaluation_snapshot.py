@@ -25,10 +25,25 @@ def run_alignment(alignments, run_id):
     return (alignments or {}).get(str(run_id))
 
 
+def contract_version(alignment):
+    """Evaluation contract of a confirmed correspondence. Absent marker = v1 (every record written
+    before v2 existed), so historical snapshots keep their meaning without being rewritten."""
+    return 2 if isinstance(alignment, dict) and alignment.get("contract_version") == 2 else 1
+
+
+def snapshot_contract_version(snapshot):
+    return 2 if snapshot and snapshot.get("contract_version") == 2 else 1
+
+
 def document_snapshot(comparison, *, aligned, field_ids, evaluated_at):
-    """Whole-document snapshot to persist: metrics plus the facts needed to re-derive text."""
-    return {**comparison, "alignment_applied": bool(aligned), "mode": "whole_document",
-            "global_field_ids": field_ids, "evaluated_at": evaluated_at}
+    """Whole-document snapshot to persist: metrics plus the facts needed to re-derive text.
+    ``aligned`` is the confirmed alignment (or None). The ``contract_version`` key is written
+    only for v2, so a v1 snapshot is byte-for-byte what v1 always wrote."""
+    snapshot = {**comparison, "alignment_applied": bool(aligned), "mode": "whole_document",
+                "global_field_ids": field_ids, "evaluated_at": evaluated_at}
+    if contract_version(aligned) == 2:
+        snapshot["contract_version"] = 2
+    return snapshot
 
 
 def field_snapshot(comparison, *, aligned, field_id, evaluated_at):
@@ -36,6 +51,8 @@ def field_snapshot(comparison, *, aligned, field_id, evaluated_at):
     snapshot = {**comparison, "mode": "per_field", "global_field_id": field_id, "evaluated_at": evaluated_at}
     if aligned:
         snapshot["alignment_applied"] = True
+    if contract_version(aligned) == 2:
+        snapshot["contract_version"] = 2
     return snapshot
 
 

@@ -11,14 +11,14 @@ class ErrorRepository:
         self.session = session
 
     def aggregate(self, filters, limit, offset):
-        service = MatrixService(self.session)
+        service = MatrixService(self.session, filters.contract_version)
         cases = service.repository.cases(BenchmarkFilters(pipeline=filters.pipeline,
             category=filters.category, document=filters.document), analytics=True, texts=True, test_case_id=filters.test_case_id)
         groups = defaultdict(lambda: {'count': 0, 'cases': {}})
         for case, run in service.latest(cases, filters.pipeline):
             if filters.test_case_id and case.id != str(filters.test_case_id):
                 continue
-            if service.evaluation(case, run) is None:
+            if service.cohort_evaluation(case, run) is None:
                 continue
             if case.workflow == 'global' and case.evaluation_mode == 'per_field':
                 texts = [(f.ocr_text, f.ground_truth_raw) for f in run.fields if f.confirmed_at and f.evaluation]

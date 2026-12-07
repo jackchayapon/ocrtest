@@ -282,7 +282,7 @@ class GlobalLayoutService:
                 # the confirmed alignment (see evaluation_snapshot).
                 run.document_evaluation = document_snapshot(
                     compact_comparison(prediction, reference),
-                    aligned=run_alignment(case.full_image_alignment, run.id) is not None,
+                    aligned=run_alignment(case.full_image_alignment, run.id),
                     field_ids=[f.id for f in sorted(case.global_fields, key=lambda f: f.field_index)],
                     evaluated_at=stamp.isoformat(),
                 )
@@ -323,7 +323,7 @@ class GlobalLayoutService:
                     prediction.confirmed_at = stamp
                     prediction.evaluation = field_snapshot(
                         compact_comparison(aligned_prediction(case, run, prediction.ocr_text), prediction.ground_truth_raw),
-                        aligned=run_alignment(case.full_image_alignment, run.id) is not None,
+                        aligned=run_alignment(case.full_image_alignment, run.id),
                         field_id=field.id,
                         evaluated_at=stamp.isoformat(),
                     )

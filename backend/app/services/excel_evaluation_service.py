@@ -87,7 +87,11 @@ class ExcelEvaluationService:
         )
         sheet.cell(date_row, 2).number_format = "dd/mm/yyyy hh:mm"
         row(["จำนวน Pipeline", len(report["pipelines"])])
-        row(["กติกาการประเมิน", report["rules_version"]])
+        # Evaluation Contract goes in the next cell of the rules row so no existing row moves.
+        versions = report.get("contract_versions") or [1]
+        row(["กติกาการประเมิน", report["rules_version"],
+             "Evaluation Contract " + " และ ".join(f"v{v}" for v in versions)
+             + (" — ผลต่างสัญญากัน ห้ามนำมาเฉลี่ยรวม" if len(versions) > 1 else "")])
         row(["หมายเหตุ", "CER = ข้อผิดพลาดระดับอักขระ; WER = ข้อผิดพลาดระดับคำ; นับเฉพาะส่วนที่ประเมินสำเร็จ"])
         section("ข้อความจริงและผล OCR ตาม Field / เอกสาร")
         detail_header = row(
@@ -174,6 +178,7 @@ class ExcelEvaluationService:
                 "Exact Match",
                 "Confidence",
                 "สถานะ Pipeline",
+                "Evaluation Contract",
             ],
             header=True,
         )
@@ -202,6 +207,7 @@ class ExcelEvaluationService:
                     metrics["exact_match"],
                     run["confidence"],
                     run["status"],
+                    f"v{run.get('contract_version', 1)}",
                 ]
             )
             for column in (2, 3, 12):
