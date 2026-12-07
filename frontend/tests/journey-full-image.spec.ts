@@ -380,7 +380,7 @@ test("Journeys F and E: a pipeline made, disabled and deleted in Settings keeps 
     for (const name of [made, missing.name]) await expect(summary.locator("tbody tr").filter({ hasText: name })).toHaveCount(0);
     await page.screenshot({ path: "test-results/journey/f-retired-summary.png", fullPage: true });
     await page.goto("/matrix?mode=detailed");
-    const all = page.getByRole("table", { name: "All Pipelines" });
+    const all = page.getByRole("table", { name: "Pipeline ทั้งหมด" });
     await expect(all.locator("tbody tr").first()).toBeVisible();
     for (const name of [made, missing.name]) await expect(all.locator("tbody tr").filter({ hasText: name })).toHaveCount(0);
     expect(problems).toEqual([]);

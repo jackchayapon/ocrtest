@@ -91,7 +91,7 @@ test("isolated real backend: browser upload, Auto/Manual layout, multi OCR, GT, 
     const snapshot = await (await bundle).json();
     expect(snapshot.matrix.map((r: { pipeline_id: string }) => r.pipeline_id)).toEqual(expect.arrayContaining(ids));
     expect(snapshot.comparison).toBeTruthy();
-    await expect(page.getByRole("table", { name: "All Pipelines" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Pipeline ทั้งหมด" })).toBeVisible();
     expect(individualReads).toBe(0);
     expect(errors).toEqual([]);
   } finally {

@@ -280,7 +280,7 @@ for (const imageFile of [
       ).toHaveCount(0);
     }
     await page.goto("/matrix?mode=detailed");
-    const ranking=page.getByRole('table',{name:'All Pipelines',exact:true});
+    const ranking=page.getByRole('table',{name:'Pipeline ทั้งหมด',exact:true});
     for(const config of configs)await expect(ranking.getByRole('row').filter({hasText:config.name})).toHaveCount(1);
     await page.screenshot({
       path: "test-results/matrix-desktop.png",

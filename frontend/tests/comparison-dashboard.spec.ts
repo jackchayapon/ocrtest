@@ -38,24 +38,34 @@ async function fixtures(page:Page,{clear=true,empty=false,count=3}:{clear?:boole
   return r.fulfill({json:[]});
  });
 }
+// V-10: Detailed mode speaks Thai; technical terms (CER, WER, Exact Match, Confidence, Pipeline,
+// Ground Truth) stay as they are.
+test("detailed mode shows no leftover English labels",async({page})=>{
+ await fixtures(page);await page.goto("/matrix?mode=detailed");
+ await expect(page.getByTestId("comparison-hero")).toContainText(names[0]);
+ await expect(page.getByRole("heading",{level:1})).toHaveText("เปรียบเทียบ OCR Pipeline");
+ const text=await page.locator("main").innerText();
+ for(const english of ["All Pipelines","Tested Docs","Actions","Evidence strength","Paired comparison","Paired CER","Type paired CER","Original Document","Advanced evaluation details","Difference","Speed (average)","Reliability","Tested on","Why this pipeline","Compare Results","Best by Document Type","Examples where pipelines","See example errors","Model details","Recommended","Inspect","Character diff","Error breakdown","Per-line view","documents","Strong","Moderate","Limited","Insufficient"])
+  expect(text,english).not.toContain(english);
+});
 for(const width of [1440,1024,768,390])test(`real contracts responsive dashboard ${width}`,async({page})=>{
  await fixtures(page);await page.setViewportSize({width,height:1100});await page.goto("/matrix?mode=detailed");
- const hero=page.getByTestId("comparison-hero");await expect(hero).toContainText(names[0]);await expect(hero).toContainText("Strong");await expect(hero).toContainText("2.0%");await expect(hero).toContainText("90.0%");await expect(hero).toContainText("1.3 sec");await expect(hero).toContainText("8 documents");
+ const hero=page.getByTestId("comparison-hero");await expect(hero).toContainText(names[0]);await expect(hero).toContainText("หนักแน่น");await expect(hero).toContainText("2.0%");await expect(hero).toContainText("90.0%");await expect(hero).toContainText("1.3 sec");await expect(hero).toContainText("8 เอกสาร");
  await expect(hero).not.toContainText(/P95|95% under|Accuracy/);
- const table=page.getByRole("table",{name:"All Pipelines"});await expect(table.locator("tbody tr")).toHaveCount(2);await expect(table).not.toContainText(ids[0],{useInnerText:true});await expect(table).toContainText(names[0]);await expect(table).not.toContainText(names[2]);
+ const table=page.getByRole("table",{name:"Pipeline ทั้งหมด"});await expect(table.locator("tbody tr")).toHaveCount(2);await expect(table).not.toContainText(ids[0],{useInnerText:true});await expect(table).toContainText(names[0]);await expect(table).not.toContainText(names[2]);
  await table.locator("summary").first().click();await expect(table).toContainText("Registered detector");await expect(table).toContainText("registered_weight");await table.locator("summary").first().click();
  await expect(page.locator(".comparison-four")).toContainText("กข");await expect(page.locator(".comparison-four [data-alignment-side=ocr]").getByTestId("field-error")).toContainText("ง");await expect(page.getByRole("link",{name:"เปิดภาพต้นฉบับ"})).toHaveAttribute("href",/x1=20.*page_number=2/);
  await page.getByRole("button",{name:"ตัวอย่างถัดไป"}).click();await expect(page.locator(".comparison-original")).toContainText("second.png");
- await page.getByRole("tab",{name:"Error breakdown",exact:true}).click();await expect(page.locator("#comparison-errors")).toContainText("Substitution (ผิด)");await expect(page.locator("#comparison-errors [data-count-kind=substitution] dd")).toHaveText("1");
- await page.getByRole("tab",{name:"Character diff",exact:true}).click();await page.getByRole("button",{name:"ตัวอย่างก่อนหน้า"}).click();await expect(page.locator(".comparison-original")).toContainText("first.png");
+ await page.getByRole("tab",{name:"แยกตามชนิด",exact:true}).click();await expect(page.locator("#comparison-errors")).toContainText("Substitution (ผิด)");await expect(page.locator("#comparison-errors [data-count-kind=substitution] dd")).toHaveText("1");
+ await page.getByRole("tab",{name:"เทียบทีละตัวอักษร",exact:true}).click();await page.getByRole("button",{name:"ตัวอย่างก่อนหน้า"}).click();await expect(page.locator(".comparison-original")).toContainText("first.png");
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
  fs.mkdirSync("../.runtime/comparison-redesign",{recursive:true});await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:`../.runtime/comparison-redesign/dashboard-${width}.png`,fullPage:true});
 });
 test("N pipeline settings, archived visibility and manual pair keep decision intact",async({page})=>{
  await fixtures(page,{count:12});await page.goto("/matrix?mode=detailed");const hero=page.getByTestId("comparison-hero"),before=await hero.innerText();
- await expect(page.getByRole("table",{name:"All Pipelines"}).locator("tbody tr")).toHaveCount(11);
+ await expect(page.getByRole("table",{name:"Pipeline ทั้งหมด"}).locator("tbody tr")).toHaveCount(11);
  await page.getByRole("combobox",{name:"Pipeline A",exact:true}).selectOption("dynamic_11");await expect(hero).toHaveText(before,{useInnerText:true});
- await expect(page.getByRole("checkbox",{name:"Active pipelines only"})).toHaveCount(0);await expect(page.getByRole("table",{name:"All Pipelines"}).locator("tbody tr")).toHaveCount(11);await expect(hero).toHaveText(before,{useInnerText:true});
+ await expect(page.getByRole("checkbox",{name:"Active pipelines only"})).toHaveCount(0);await expect(page.getByRole("table",{name:"Pipeline ทั้งหมด"}).locator("tbody tr")).toHaveCount(11);await expect(hero).toHaveText(before,{useInnerText:true});
  await page.getByRole("combobox",{name:"Pipeline B",exact:true}).selectOption("dynamic_11");await expect(page.getByLabel("เปรียบเทียบสอง Pipeline โดยตรง")).toContainText("เลือก Pipeline คนละตัว");
 });
 test("no winner does not invent recommendation; empty has settings CTA",async({page})=>{
@@ -74,8 +84,8 @@ test("CER above 100 stays honest and all error kinds remain distinguishable",asy
  const c=sample("errors"),e={...evaluation,character_edits:3,spans:[{kind:"equal" as const,text:"ก"},{kind:"substitution" as const,text:"ง",missing:"ข"},{kind:"insertion" as const,text:"จ"},{kind:"deletion" as const,text:"",missing:"ค"}]};c.runs[1].fields![0].evaluation=e;
  await page.route("**/api/history*",r=>r.fulfill({json:[c]}));await page.route("**/api/test-cases/*",r=>r.fulfill({json:c}));await page.goto("/matrix?mode=detailed");
  await expect(page.getByTestId("comparison-hero")).toContainText("150.0%");const result=page.locator(".comparison-four");for(const kind of ["substitution","insertion","deletion"])await expect(result.locator(`[data-alignment-side=ocr] [data-error-type=${kind}]`)).toBeVisible();
- await page.getByRole("tab",{name:"Error breakdown",exact:true}).click();await expect(page.locator("#comparison-errors dd")).toHaveText(["1","1","1","1"]);
- await page.getByRole("tab",{name:"Per-line view",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(3);
+ await page.getByRole("tab",{name:"แยกตามชนิด",exact:true}).click();await expect(page.locator("#comparison-errors dd")).toHaveText(["1","1","1","1"]);
+ await page.getByRole("tab",{name:"ดูทีละบรรทัด",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(3);
 });
 test("legacy confirmed whole GT remains readable without saved spans",()=>{
  const c=sample("legacy");c.evaluation_mode="whole_document";c.ground_truth_raw="กข";c.global_fields=[];c.runs.forEach(r=>{r.fields=[];});
@@ -88,7 +98,7 @@ test("official configuration display follows separate DET/REC selections, not pi
  const official={...configs[0],source:"official",execution_mode:"integrated",name:"Display name says REC V6 but config selects V5",det_model:null,rec_model:null,integrated_options:{paddle_model_defaults:false,det_version:"6",rec_version:"5",det_weight:"baseline",rec_weight:"thai_ft_v1"}} as PipelineConfig;
  await page.route("**/api/pipelines",r=>r.fulfill({json:[official,configs[1]]}));
  await page.goto("/matrix?mode=detailed");
- const row=page.getByRole("table",{name:"All Pipelines"}).locator("tbody tr").first();
+ const row=page.getByRole("table",{name:"Pipeline ทั้งหมด"}).locator("tbody tr").first();
  await row.locator("summary").click();
  await expect(row).toContainText("PP-OCRv6_medium_det");
  await expect(row).toContainText("th_PP-OCRv5_mobile_rec");
@@ -167,17 +177,17 @@ for(const field of [true,false])test(`paired, overall and ${field?"field":"docum
  await page.route("**/api/history*",r=>r.fulfill({json:[c]}));await page.route("**/api/test-cases/*",r=>r.fulfill({json:c}));
  await page.goto("/matrix?mode=detailed");
  const hero=page.getByTestId("comparison-hero");
- const paired=hero.locator(".comparison-metric").filter({hasText:"Paired CER"});
+ const paired=hero.locator(".comparison-metric").filter({hasText:"CER แบบจับคู่"});
  await expect(paired).toContainText("3.1%");await expect(paired).toContainText("เอกสารที่คู่หลักมีผลพร้อมเทียบ");
- const ranking=page.getByRole("table",{name:"All Pipelines"});
- await expect(ranking.getByRole("columnheader",{name:"Overall CER ↓",exact:true})).toBeVisible();
- await expect(ranking.locator('tbody tr').first().locator('[data-label="Overall CER"]')).toHaveText("8.7%");
- await expect(page.locator(".comparison-ranking")).toContainText("จึงอาจต่างจาก Paired CER");
- await expect(page.locator(".comparison-four footer").first()).toContainText(`${field?"This field CER":"This document CER"} 0.0%`);
+ const ranking=page.getByRole("table",{name:"Pipeline ทั้งหมด"});
+ await expect(ranking.getByRole("columnheader",{name:"CER รวม ↓",exact:true})).toBeVisible();
+ await expect(ranking.locator('tbody tr').first().locator('[data-label="CER รวม"]')).toHaveText("8.7%");
+ await expect(page.locator(".comparison-ranking")).toContainText("จึงอาจต่างจาก CER แบบจับคู่");
+ await expect(page.locator(".comparison-four footer").first()).toContainText(`${field?"CER ของ Field นี้":"CER ของเอกสารนี้"} 0.0%`);
  await expect(page.getByTestId("hero-paired-evidence")).toContainText("14.2%");await expect(page.getByTestId("hero-paired-evidence")).toContainText("-11.10 pp");
- await expect(page.locator(".comparison-types")).toContainText("Type paired CER");await expect(page.locator(".comparison-types")).toContainText("2.4%");
- await expect(page.locator(".comparison-disagreement-heading")).toContainText("Example CER");
- await expect(page.locator("#comparison-errors")).toContainText(field?"This field":"This document");
+ await expect(page.locator(".comparison-types")).toContainText("CER แบบจับคู่ในประเภทนี้");await expect(page.locator(".comparison-types")).toContainText("2.4%");
+ await expect(page.locator(".comparison-disagreement-heading")).toContainText("CER ของตัวอย่าง");
+ await expect(page.locator("#comparison-errors")).toContainText(field?"Field นี้":"เอกสารนี้");
 });
 
 for(const state of ["Strong","Moderate","Limited","Insufficient"] as const)test(`evidence strength ${state} follows paired verdict and minimum`,async({page})=>{
@@ -185,10 +195,11 @@ for(const state of ["Strong","Moderate","Limited","Insufficient"] as const)test(
  if(state==="Limited"){d.overall.featured_pair!.documents=3;d.overall.featured_pair!.verdict="insufficient";}
  if(state==="Insufficient"){d.overall.featured_pair=null;d.overall.readiness.valid_pair=false;}
  await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:d}));await page.goto("/matrix?mode=detailed");
- await expect(page.getByTestId("evidence-strength")).toHaveText(state);
+ await expect(page.getByTestId("evidence-strength")).toHaveAttribute("data-strength",state);
+ await expect(page.getByTestId("evidence-strength")).toHaveText(({Strong:"หนักแน่น",Moderate:"ปานกลาง",Limited:"จำกัด",Insufficient:"ไม่เพียงพอ"} as const)[state]);
  await expect(page.locator(".comparison-evidence")).toContainText("ขั้นต่ำ 5");
  await expect(page.getByRole("img",{name:/ระดับหลักฐานจากเอกสาร/})).toHaveAttribute("title",/ไม่ใช่ Model confidence/);
- if(state!=="Strong")await expect(page.getByTestId("evidence-strength")).not.toHaveText("Strong");
+ if(state!=="Strong")await expect(page.getByTestId("evidence-strength")).not.toHaveText("หนักแน่น");
 });
 
 test("Comparison ignores old query scope and shows no filters or pair tables",async({page})=>{
@@ -199,7 +210,7 @@ test("Comparison ignores old query scope and shows no filters or pair tables",as
  for(const label of ["ประเภทเอกสาร (ธุรกิจ)","ช่วงเวลา","Pipeline"]){await expect(page.getByRole("combobox",{name:label,exact:true})).toHaveCount(0);}
  await expect(page.getByRole("checkbox",{name:"Active pipelines only"})).toHaveCount(0);await expect(page.getByRole("button",{name:"Filters",exact:true})).toHaveCount(0);
  expect(requests.length).toBeGreaterThan(0);for(const u of requests)for(const key of ["document_type_id","pipeline","date_from","date_to","search"])expect(u.searchParams.has(key)).toBe(false);
- await page.getByText("Advanced evaluation details",{exact:true}).click();
+ await page.getByText("รายละเอียดการประเมินขั้นสูง",{exact:true}).click();
  await expect(page.getByText("รายละเอียดการเทียบเป็นคู่",{exact:true})).toHaveCount(0);await expect(page.getByRole("table",{name:"หลักฐานการเทียบคู่"})).toHaveCount(0);
  await expect(page.getByRole("combobox",{name:"Pipeline A",exact:true})).toBeVisible();
 });
@@ -242,7 +253,7 @@ test("type descriptive ties highlight every minimum without inventing recommenda
 for(const width of [1440,1024,768,390])test(`Accuracy Speed axes, grid, identity, legend and backend Pareto ${width}`,async({page})=>{
  await fixtures(page);const d=decision();d.overall.scatter.pareto_valid=true;d.overall.scatter.points=d.overall.cells.map((c,i)=>({...c,cer:i?.061:.037,time_seconds:i?.9:1.2,filled:true,pareto:true,cohort_mode:"common"}));
  await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:d}));await page.setViewportSize({width,height:1100});await page.goto("/matrix?mode=detailed");
- await page.getByText("Advanced evaluation details",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
+ await page.getByText("รายละเอียดการประเมินขั้นสูง",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
  const chart=page.getByLabel("ความแม่นยำ × ความเร็ว",{exact:true});await expect(chart.getByTestId("chart-axes")).toBeVisible();await expect(chart.getByTestId("chart-grid")).toHaveCount(10);
   await expect(chart.getByTestId("chart-marker")).toHaveCount(2);await expect(chart.getByTestId("pareto-frontier")).toBeVisible();
   await expect(chart.getByTestId("distribution-guide")).toHaveCount(0);
@@ -258,7 +269,7 @@ for(const scenario of ["invalid","single","one-pareto"] as const)test(`chart vis
  d.overall.scatter.points=d.overall.cells.map((c,i)=>({...c,cer:i?.061:.037,time_seconds:i?.9:1.2,filled:true,pareto:i===0,cohort_mode:"common"}));
  if(scenario==="single")d.overall.scatter.points=d.overall.scatter.points.slice(0,1);
  await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:d}));await page.setViewportSize({width:390,height:1100});await page.goto("/matrix?mode=detailed");
- await page.getByText("Advanced evaluation details",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
+ await page.getByText("รายละเอียดการประเมินขั้นสูง",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
  const chart=page.getByLabel("ความแม่นยำ × ความเร็ว",{exact:true});await expect(chart.getByTestId("pareto-frontier")).toHaveCount(0);
  if(scenario==="single"){
   await expect(chart.getByTestId("distribution-guide")).toHaveCount(0);await expect(chart.getByTestId("distribution-guide-legend")).toHaveCount(0);
@@ -272,7 +283,7 @@ for(const scenario of ["invalid","single","one-pareto"] as const)test(`chart vis
 
 test("chart keeps incomplete pipelines in legend without inventing points or Pareto",async({page})=>{
  await fixtures(page);const d=decision();d.overall.scatter.points=d.overall.cells.map(c=>({...c,cer:null,time_seconds:null,filled:false,pareto:true,cohort_mode:"own"}));
- await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:d}));await page.goto("/matrix?mode=detailed");await page.getByText("Advanced evaluation details",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
+ await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:d}));await page.goto("/matrix?mode=detailed");await page.getByText("รายละเอียดการประเมินขั้นสูง",{exact:true}).click();await page.locator("summary").filter({hasText:"ความแม่นยำ × ความเร็ว"}).click();
  await expect(page.locator(".comparison-speed")).toContainText("ยังไม่มีผลที่มีทั้ง CER และเวลา");await expect(page.getByTestId("chart-marker")).toHaveCount(0);await expect(page.getByTestId("pareto-frontier")).toHaveCount(0);await expect(page.locator(".comparison-speed-legend li")).toHaveCount(2);
 });
 
@@ -295,7 +306,7 @@ for(const width of [1440,390])for(const name of Object.keys(alignmentFixtures))t
  await page.route("**/api/history*",r=>r.fulfill({json:[c]}));await page.route("**/api/test-cases/*",r=>r.fulfill({json:c}));await page.setViewportSize({width,height:1100});await page.goto("/matrix?mode=detailed");
  const a=page.locator(".comparison-four article").nth(2),b=page.locator(".comparison-four article").nth(3);
  await expect(a.locator(".alignment-summary dd")).toHaveText(f.counts.map(String));await expect(b.locator(".alignment-summary dd")).toHaveText([String(Array.from(f.gt).length),"0","0","0"]);
- await expect(a.locator("footer strong")).toHaveText(`This field CER ${(f.cer*100).toFixed(1)}%`);
+ await expect(a.locator("footer strong")).toHaveText(`CER ของ Field นี้ ${(f.cer*100).toFixed(1)}%`);
  const gt=a.locator('[data-alignment-side="gt"]'),ocr=a.locator('[data-alignment-side="ocr"]');
  for(const kind of new Set(f.spans.map(s=>s.kind))){await expect(gt.locator(`[data-alignment-kind=${kind}]`).first()).toBeVisible();await expect(ocr.locator(`[data-alignment-kind=${kind}]`).first()).toBeVisible();}
  if(name==="substitution"||name==="mixed"){
@@ -309,15 +320,15 @@ for(const width of [1440,390])for(const name of Object.keys(alignmentFixtures))t
   const mark=a.locator(`.comparison-span.${kind}`).first();if(await mark.count())expect(await mark.evaluate(e=>getComputedStyle(e).backgroundColor)).toBe(await legend.evaluate(e=>getComputedStyle(e).backgroundColor));
  }
  // B is exact even if A has errors: the two pipelines never share classifications.
- await page.getByRole("tab",{name:"Error breakdown",exact:true}).click();await expect(page.locator("#comparison-errors .alignment-summary dd")).toHaveText([String(Array.from(f.gt).length),"0","0","0"]);
- await page.getByRole("tab",{name:"Per-line view",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(0);
+ await page.getByRole("tab",{name:"แยกตามชนิด",exact:true}).click();await expect(page.locator("#comparison-errors .alignment-summary dd")).toHaveText([String(Array.from(f.gt).length),"0","0","0"]);
+ await page.getByRole("tab",{name:"ดูทีละบรรทัด",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
  fs.mkdirSync("../.runtime/alignment-review",{recursive:true});await page.locator("#compare-results").screenshot({path:`../.runtime/alignment-review/${name}-${width}.png`});
  if(name==="mixed"){
-  await page.getByRole("button",{name:"สลับ Pipeline",exact:true}).click();await page.getByRole("tab",{name:"Error breakdown",exact:true}).click();
+  await page.getByRole("button",{name:"สลับ Pipeline",exact:true}).click();await page.getByRole("tab",{name:"แยกตามชนิด",exact:true}).click();
   await expect(page.locator("#comparison-errors .alignment-summary dd")).toHaveText(f.counts.map(String));
-  await page.getByRole("tab",{name:"Character diff",exact:true}).click();await expect(page.locator('#comparison-errors [data-alignment-side="gt"] .substitution')).toHaveText("ข");
-  await page.getByRole("tab",{name:"Per-line view",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(3);
+  await page.getByRole("tab",{name:"เทียบทีละตัวอักษร",exact:true}).click();await expect(page.locator('#comparison-errors [data-alignment-side="gt"] .substitution')).toHaveText("ข");
+  await page.getByRole("tab",{name:"ดูทีละบรรทัด",exact:true}).click();await expect(page.locator("#comparison-errors").getByTestId("field-error")).toHaveCount(3);
  }
 });
 test("canonical counts are codepoints and do not mutate input",()=>{

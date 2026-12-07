@@ -41,7 +41,7 @@ for(const width of [1440,390])test(`decision support and archived display invari
  const card=page.getByLabel("คำแนะนำปัจจุบัน");
  await expect(card).toContainText("ยังไม่มี Pipeline ที่ชนะชัดเจน");
  await expect(page.getByTestId("comparison-simple-cards").locator(".comparison-metric")).toHaveCount(4);
- await expect(card).toContainText("5 documents");
+ await expect(card).toContainText("5 เอกสาร");
  await expect(page.getByTestId("comparison-simple-cards")).toContainText("Character Error");
  await expect(page.getByRole("table",{name:"หลักฐานการเทียบคู่"}).first()).not.toBeVisible();
  const text=await card.innerText();await expect(page.getByRole("checkbox",{name:"Active pipelines only"})).toHaveCount(0);
@@ -147,7 +147,7 @@ test("human logs expand technical details and deleted references have no broken 
 test("clear recommendation copy and Pareto absent on unmatched cohorts",async({page})=>{
  await fixtures(page);const data=decisionFixture();data.overall.recommendation="a";data.overall.featured_pair={...pair,winner:"a",verdict:"clear",ci95_pp:[-2,-.5]};data.overall.pairs=[data.overall.featured_pair];data.overall.scatter.pareto_valid=false;data.overall.scatter.cohort_mode="own";
  await page.route("**/api/analytics/comparison*",r=>r.fulfill({json:data}));await page.goto("/matrix?mode=detailed");
- await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("แนะนำ");await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("Active A");await page.getByText("Advanced evaluation details",{exact:true}).click();await page.getByText("ความแม่นยำ × ความเร็ว",{exact:true}).first().click();await expect(page.locator("main")).toContainText("ชุดเอกสารไม่ตรงกัน เทียบกันตรง ๆ ไม่ได้");await expect(page.getByTestId("pareto-frontier")).toHaveCount(0);
+ await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("แนะนำ");await expect(page.getByLabel("คำแนะนำปัจจุบัน")).toContainText("Active A");await page.getByText("รายละเอียดการประเมินขั้นสูง",{exact:true}).click();await page.getByText("ความแม่นยำ × ความเร็ว",{exact:true}).first().click();await expect(page.locator("main")).toContainText("ชุดเอกสารไม่ตรงกัน เทียบกันตรง ๆ ไม่ได้");await expect(page.getByTestId("pareto-frontier")).toHaveCount(0);
  await page.getByRole("tab",{name:"ตามประเภทเอกสาร",exact:true}).click();await expect.poll(()=>new URL(page.url()).searchParams.get("view")).toBe("by-type");
 });
 

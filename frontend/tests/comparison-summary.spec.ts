@@ -74,7 +74,7 @@ test("Summary is the default, shows /api/matrix exactly and loads no history", a
   expect(search(page)).toBe("");
   // Detailed-only elements are not rendered in Summary.
   await expect(page.getByTestId("comparison-hero")).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "All Pipelines", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Pipeline ทั้งหมด", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tablist", { name: "มุมมองการเปรียบเทียบ", exact: true })).toHaveCount(0);
 
   // AC-11: a labelled table with column headers in the Excel summary order.
@@ -126,10 +126,10 @@ test("Summary is the default, shows /api/matrix exactly and loads no history", a
   for (const url of requests) for (const key of ["document_type_id", "pipeline", "date_from", "date_to", "category", "document", "search", "include_archived"]) expect(url.searchParams.has(key), `${url.pathname} ${key}`).toBe(false);
   expect(requests.filter((url) => url.pathname === "/api/analytics/summary").every((url) => url.search === "?dashboard=true")).toBe(true);
 
-  // AC-2: the same pipelines, in the same order, as "All Pipelines" in Detailed mode.
+  // AC-2: the same pipelines, in the same order, as "Pipeline ทั้งหมด" in Detailed mode.
   const names = await rows.locator("td:first-child > strong").allInnerTexts();
   await page.getByRole("button", { name: "ดูรายละเอียดทั้งหมด", exact: true }).click();
-  const ranking = page.getByRole("table", { name: "All Pipelines", exact: true });
+  const ranking = page.getByRole("table", { name: "Pipeline ทั้งหมด", exact: true });
   await expect(ranking).toBeVisible();
   expect(await ranking.locator("tbody tr td:nth-child(2) > strong").allInnerTexts()).toEqual(names);
   // Detailed mode reads one bounded page of history, exactly as before.
