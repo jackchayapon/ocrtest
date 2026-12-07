@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n/th";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Group, Image as KonvaImage, Layer, Rect, Stage } from "react-konva";
 import Konva from "konva";
-import { DD } from "konva/lib/DragAndDrop";
+import { cancelStageDrags } from "@/lib/konva-drag";
 import {
   Crop,
   Hand,
@@ -316,13 +316,8 @@ export default function DocumentViewer({
       // A box being dragged or resized by the first finger goes back to its saved ROI: the
       // cancelled edit is not persisted (TestRegionLayer reads EDIT_CANCELLED on drag/transform end).
       // A drag that is only armed (finger down, not moved 3 px yet) is dropped, otherwise the
-      // pinch's first movement would start it and move the box.
-      const stage = stageRef.current;
-      DD._dragElements.forEach((elem, key) => {
-        if (elem.node.getStage() !== stage) return;
-        if (elem.dragStatus === "dragging") { elem.node.setAttr(EDIT_CANCELLED, true); elem.node.stopDrag(); }
-        else if (elem.dragStatus === "ready") DD._dragElements.delete(key);
-      });
+      // pinch's first movement would start it and move the box (lib/konva-drag.ts).
+      cancelStageDrags(stageRef.current, EDIT_CANCELLED, ".test-region");
       stageRef.current?.find("Transformer").forEach((node) => {
         const transformer = node as Konva.Transformer;
         if (transformer.isTransforming()) { transformer.nodes().forEach((n) => n.setAttr(EDIT_CANCELLED, true)); transformer.stopTransform(); }
