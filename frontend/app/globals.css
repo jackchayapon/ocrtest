@@ -1538,6 +1538,6 @@ h3 {
 @media (max-width:820px),(pointer:coarse){
   input[type=checkbox]{width:24px;height:24px;flex:none}
   summary{min-height:24px}
-  .row-title,.mini-link,td .text-link{display:inline-block;min-height:24px}
+  .row-title,.mini-link,td .text-link,.comparison-card .text-link{display:inline-block;min-height:24px}
   .data-table button{min-height:24px}
 }
