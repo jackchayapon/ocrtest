@@ -105,6 +105,7 @@ def job_json(job):
     } | {
         "job_id": job.id,
         "progress_percent": round(100 * job.completed_units / total, 1) if total else 0,
+        "max_attempts": MAX_ATTEMPTS,
         "run_ids": list(job.run_ids.values()),
     }
 

@@ -1480,3 +1480,11 @@ h3 {
 .inspector > .notice-banner {
   order: -2;
 }
+.job-state-badge {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}

@@ -74,6 +74,7 @@ def test_third_execution_is_allowed_and_completes(client, document):
     asyncio.run(final_worker.execute(job_id))
     final = client.get(f"/api/ocr-jobs/{job_id}").json()
     assert (final["status"], final["attempt_count"], final["error_code"]) == ("completed", 3, None)
+    assert final["max_attempts"] == MAX_ATTEMPTS  # the UI shows "round N of max_attempts"
     assert (final["completed_units"], final["failed_units"]) == (2, 0)
 
 
