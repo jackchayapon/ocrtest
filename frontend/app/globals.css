@@ -335,6 +335,89 @@ h3 {
   margin-top: auto;
   font-size: 11px;
   padding: 24px 10px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.debug-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.debug-toggle:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.debug-toggle .debug-toggle-state {
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: #e2e8f0;
+  color: #334155;
+  font-weight: 600;
+}
+.debug-toggle.on {
+  border-color: #b45309;
+  color: #78350f;
+}
+.debug-toggle.on .debug-toggle-state {
+  background: #b45309;
+  color: #fff;
+}
+.debug-panel {
+  border: 1px dashed #b45309;
+  border-radius: 10px;
+  background: #fffbeb;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: #422006;
+}
+.debug-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+.debug-panel-note {
+  margin: 0 0 8px;
+  color: #713f12;
+}
+.debug-panel details + details {
+  margin-top: 6px;
+}
+.debug-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.debug-panel dl {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 6px 0 0;
+}
+.debug-row {
+  display: contents;
+}
+.debug-panel dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.debug-panel dd.debug-withheld {
+  font-family: inherit;
+  font-style: italic;
+  color: #92400e;
 }
 .mobile-menu {
   display: none !important;
@@ -1289,6 +1372,10 @@ h3 {
   }
   .sidebar-footer {
     display: none;
+  }
+  .sidebar.nav-open .sidebar-footer {
+    display: flex;
+    padding-top: 12px;
   }
   .main-shell {
     margin-left: 0;

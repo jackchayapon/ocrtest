@@ -6,6 +6,9 @@ import {useEffect,useRef,useState} from "react";
 import {APIError,createOCRJob,getCaseOCRJob,getOCRJob,getOCRJobResults,type OCRJob} from "@/lib/api";
 import {jobElapsedSeconds} from "@/lib/job-timing";
 import {jobWasOpened,rememberJob} from "@/lib/job-navigation";
+import DebugPanel from "@/components/DebugPanel";
+
+const iso=(value?:string|null)=>{if(!value)return null;const time=new Date(value);return Number.isNaN(time.getTime())?null:time.toISOString();};
 
 const active=(job:OCRJob)=>job.status==="queued"||job.status==="running";
 const RESULT_ATTEMPTS=6,RESULT_DEADLINE_MS=30_000,RESULT_RECHECK_MS=5_000;
@@ -13,7 +16,7 @@ const RESULT_ATTEMPTS=6,RESULT_DEADLINE_MS=30_000,RESULT_RECHECK_MS=5_000;
 export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,resultsUrl}:{
  caseId:string;pipelines:string[];names:Record<string,string>;onCompleted:(job:OCRJob)=>void;onBusy:(busy:boolean)=>void;resultsUrl:string;
 }){
- const [job,setJob]=useState<OCRJob|null>(null),[checking,setChecking]=useState(true),[submitting,setSubmitting]=useState(false),[error,setError]=useState("");
+ const [job,setJob]=useState<OCRJob|null>(null),[checking,setChecking]=useState(true),[submitting,setSubmitting]=useState(false),[error,setError]=useState(""),[pollFailures,setPollFailures]=useState(0);
  const [clock,setClock]=useState(()=>Date.now());
  const [verifying,setVerifying]=useState(false),[verification,setVerification]=useState(0);
  const pending=useRef(false),callbacks=useRef({onCompleted,onBusy});
@@ -42,8 +45,8 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
   }
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;let failures=0;
   async function poll(){
-   try{const next=await getOCRJob(job!.job_id,controller.signal);if(controller.signal.aborted)return;setJob(next);setClock(Date.now());setError("");failures=0;}
-   catch(e){if(controller.signal.aborted)return;if(e instanceof APIError&&e.status>=400&&e.status<500){setError(e.status===404?"ไม่พบงาน OCR เดิม กรุณาตรวจสอบประวัติ":e.message);setJob(null);return;}failures++;setError("ไม่สามารถตรวจสอบสถานะได้ชั่วคราว ระบบจะลองเชื่อมต่อเพื่อตรวจสอบงานเดิมอีกครั้ง");}
+   try{const next=await getOCRJob(job!.job_id,controller.signal);if(controller.signal.aborted)return;setJob(next);setClock(Date.now());setError("");failures=0;setPollFailures(0);}
+   catch(e){if(controller.signal.aborted)return;if(e instanceof APIError&&e.status>=400&&e.status<500){setError(e.status===404?"ไม่พบงาน OCR เดิม กรุณาตรวจสอบประวัติ":e.message);setJob(null);return;}failures++;setPollFailures(failures);setError("ไม่สามารถตรวจสอบสถานะได้ชั่วคราว ระบบจะลองเชื่อมต่อเพื่อตรวจสอบงานเดิมอีกครั้ง");}
    if(!controller.signal.aborted)timer=setTimeout(poll,Math.min(15000,2500*(failures+1)));
   }
   timer=setTimeout(poll,2500);
@@ -115,5 +118,18 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
    {job.safe_error_message&&<p>{job.safe_error_message}</p>}
    {!active(job)&&<Link className="text-sky-800 underline" href={resultsUrl}>ดูผลลัพธ์และรายละเอียดข้อผิดพลาด</Link>}
   </div>}
+  {job&&<DebugPanel title="งาน OCR" groups={[{title:"Job",entries:[
+   {key:"job_id",label:"Job ID",value:job.job_id},{key:"status",label:"สถานะ",value:job.status},
+   {key:"progress_percent",label:"progress_percent (จาก server)",value:job.progress_percent},
+   {key:"completed_units",label:"หน่วยที่อ่านแล้ว / ทั้งหมด",value:`${job.completed_units}/${job.total_fields*job.total_pipelines}`},
+   {key:"failed_units",label:"หน่วยที่ล้มเหลว",value:job.failed_units},
+   {key:"current_pipeline_id",label:"Pipeline ปัจจุบัน",value:job.current_pipeline_id},
+   {key:"current_field_index",label:"Field ปัจจุบัน",value:job.current_field_index},
+   {key:"started_at",label:"เริ่ม (UTC)",value:iso(job.started_at)},{key:"finished_at",label:"จบ (UTC)",value:iso(job.finished_at)},
+   {key:"updated_at",label:"อัปเดตล่าสุด (UTC)",value:iso(job.updated_at)},
+   {key:"poll_failures",label:"การตรวจสถานะล้มเหลวติดกัน",value:pollFailures},
+   {key:"verifying",label:"กำลังตรวจผลที่บันทึก",value:verifying},
+   ...job.run_ids.map((id,i)=>({key:`run_${i}`,label:`Run ${i+1}`,value:id})),
+  ]}]}/>}
  </section>;
 }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { useAnalyticsNavigation } from "@/lib/analytics-scope";
+import DebugModeToggle from "@/components/DebugModeToggle";
 import {
   BarChart3,
   BookOpen,
@@ -83,6 +84,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         </nav>
         <div className="sidebar-footer">
+          <DebugModeToggle />
           <span className="muted">OCR Evaluation Console</span>
         </div>
       </aside>

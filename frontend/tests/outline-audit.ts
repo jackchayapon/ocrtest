@@ -50,16 +50,23 @@ export async function captureFrame(viewer: Locator): Promise<Frame> {
   const readView = () => viewer.evaluate((el) => JSON.stringify([
     el.getAttribute("data-view-scale"), el.getAttribute("data-view-x"), el.getAttribute("data-view-y"),
   ]));
-  let png: Buffer = Buffer.alloc(0), captured = "";
+  let png: Buffer = Buffer.alloc(0), captured = "", origin = { x: 0, y: 0 };
   // Use a screenshot only when the transform did not change while it was taken.
   await expect.poll(async () => {
-    const before = await readView(), shot = await canvas.screenshot({ scale: "css", animations: "disabled" });
-    if (before !== await readView()) return false;
-    png = shot; captured = before; return true;
+    const before = await readView(), box = await canvas.boundingBox(), shot = await canvas.screenshot({ scale: "css", animations: "disabled" });
+    if (!box || before !== await readView()) return false;
+    png = shot; captured = before; origin = box; return true;
   }).toBe(true);
   const [scale, x, y] = (JSON.parse(captured) as string[]).map(Number);
+  // The page can place the canvas at a fractional CSS position (it depends on the height of the
+  // text above it). Chromium composites the canvas at the nearest whole pixel, while the element
+  // screenshot is clipped from the whole pixel below the box, so when the fraction is >= 0.5 the
+  // canvas content sits 1 px further into the image. Measured: top 371.28 -> no shift,
+  // 328.89 -> every outline +0.99 px. Expected positions are moved by that same whole pixel.
+  const shift = (value: number) => Math.round(value) - Math.floor(value);
   const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height, channels: info.channels, view: { scale, x, y } };
+  return { data, width: info.width, height: info.height, channels: info.channels,
+    view: { scale, x: x + shift(origin.x), y: y + shift(origin.y) } };
 }
 
 /** A stored canvas frame (same format as captureFrame) with the transform it was taken at. */

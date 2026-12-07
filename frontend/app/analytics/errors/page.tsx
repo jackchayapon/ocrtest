@@ -6,6 +6,7 @@ import * as api from "@/lib/api";
 import type { Category, PipelineConfig } from "@/types";
 import { categoryLabel, pipelineLabel, userError } from "@/lib/i18n/th";
 import { PageHeader, EmptyState, LoadingState } from "@/components/ConsoleUI";
+import DebugPanel from "@/components/DebugPanel";
 
 function unit(value: string | null) {
   if (value === null) return "∅";
@@ -32,6 +33,7 @@ function ErrorAnalysis() {
     [working, setWorking] = useState(false);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [timing, setTiming] = useState<{ ms: number; status: string } | null>(null);
   useEffect(() => {
     let active = true;
     async function load() {
@@ -43,8 +45,19 @@ function ErrorAnalysis() {
         );
         params.set("offset", String(offset));
         params.set("limit", "50");
+        const started = performance.now();
+        const analysis = api.getErrorAnalysis(params).then(
+          (value) => {
+            if (active) setTiming({ ms: Math.round(performance.now() - started), status: "ok" });
+            return value;
+          },
+          (reason: unknown) => {
+            if (active) setTiming({ ms: Math.round(performance.now() - started), status: reason instanceof api.APIError ? `http_${reason.status}` : "network_error" });
+            throw reason;
+          },
+        );
         const [result, configs, tags] = await Promise.all([
-          api.getErrorAnalysis(params),
+          analysis,
           api.getPipelines(),
           api.getCategories(),
         ]);
@@ -90,6 +103,18 @@ function ErrorAnalysis() {
       <PageHeader
         title="วิเคราะห์ข้อผิดพลาด OCR"
         description="การแทนที่ การตกหล่น และการแทรก · ผลล่าสุดต่อชุดทดสอบและ Pipeline"
+      />
+      <DebugPanel
+        title="Error Analysis request"
+        groups={timing ? [{ title: "GET /api/analytics/errors", entries: [
+          { key: "elapsed_ms", label: "เวลาตอบกลับที่ browser วัด (ms)", value: timing.ms },
+          { key: "api_status", label: "ผลการเรียก API", value: timing.status },
+          { key: "groups_total", label: "จำนวนกลุ่มทั้งหมด", value: data.total },
+          { key: "groups_page", label: "กลุ่มในหน้านี้", value: data.items.length },
+          { key: "offset", label: "offset", value: offset },
+          { key: "error_level", label: "error_level", value: filters.error_level },
+          { key: "text_kind", label: "text_kind", value: filters.text_kind },
+        ] }] : []}
       />
       <section className="panel panel-body">
         <div className="flex flex-wrap gap-3">

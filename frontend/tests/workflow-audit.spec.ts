@@ -93,7 +93,11 @@ test("80 real fields: preview/input focus, missing GT, independent labels and st
   await page.reload();await expect(viewer).toHaveAttribute("data-view-scale",zoom!);
   await viewer.getByRole("button",{name:t("Fit document to view"),exact:true}).click();
   await expect(page.getByRole("button",{name:"เปิด Debug Mode",exact:true})).toHaveCount(0);
-  await expect(page.getByTestId("debug-unavailable")).toContainText("ตรวจสิทธิ์");
+  // REQ-14 (Master Prompt V3): Debug Mode is a display preference, OFF by default; with it off
+  // no diagnostics and no debug notice are drawn. Its on-state is covered by debug-mode.spec.ts.
+  await expect(page.getByRole("switch",{name:"Debug Mode"})).toHaveAttribute("aria-checked","false");
+  await expect(page.getByTestId("debug-unavailable")).toHaveCount(0);
+  await expect(page.getByTestId("debug-panel")).toHaveCount(0);
   await expect(page.getByTestId("safe-debug")).toHaveCount(0);
  }finally{expect((await request.delete(api+`/api/pipelines/${config.pipeline_id}`)).status()).toBe(204);}
 });
