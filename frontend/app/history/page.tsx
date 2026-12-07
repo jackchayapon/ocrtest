@@ -180,7 +180,7 @@ export default function HistoryPage() {
         </div>
       )}
       {notice&&<p className="notice-banner" role="status">{notice}</p>}
-      {<section className="panel panel-body flex flex-wrap items-center gap-3" aria-label="จัดการประวัติที่เลือก"><strong>เลือกแล้ว {selection.items.length} รายการ</strong><button className="button secondary" disabled={!selection.items.length} onClick={selection.clear}>ล้างการเลือก</button><BulkConfirm count={selection.items.length} kind="history" onConfirm={async()=>{const r=await bulkDeleteTestCases(selection.items);selection.clear();setNotice(`ลบประวัติ ${r.deleted} รายการแล้ว${r.already_missing?` · ไม่พบแล้ว ${r.already_missing} รายการ`:""}`);setRevision(v=>v+1);}}/></section>}
+      {<section className="panel panel-body flex flex-wrap items-center gap-3" aria-label="จัดการประวัติที่เลือก"><strong>เลือกแล้ว {selection.items.length} รายการ</strong>{/* V-08: the header (with its select-all box) is hidden when rows become cards */}<label className="history-select-page"><input type="checkbox" checked={!!visible.length&&selection.all(visible.map(c=>c.id))} disabled={!visible.length} onChange={()=>selection.page(visible.map(c=>c.id))}/>เลือกทุกรายการในหน้านี้</label><button className="button secondary" disabled={!selection.items.length} onClick={selection.clear}>ล้างการเลือก</button><BulkConfirm count={selection.items.length} kind="history" onConfirm={async()=>{const r=await bulkDeleteTestCases(selection.items);selection.clear();setNotice(`ลบประวัติ ${r.deleted} รายการแล้ว${r.already_missing?` · ไม่พบแล้ว ${r.already_missing} รายการ`:""}`);setRevision(v=>v+1);}}/></section>}
       <p className="filter-note">เลือกได้สูงสุด 200 รายการ รวมทุกหน้า · เปลี่ยนตัวกรองจะล้างการเลือก</p>
       <section className="panel">
         {loading ? (
@@ -190,12 +190,12 @@ export default function HistoryPage() {
           !invalid &&
           (visible.length ? (
             <div
-              className="table-wrap"
+              className="table-wrap history-table-wrap"
               tabIndex={0}
               role="region"
               aria-label="ตารางข้อมูล เลื่อนแนวนอนเพื่อดูคอลัมน์เพิ่มเติม"
             >
-              <table className="data-table" style={{ minWidth: 960 }}>
+              <table className="data-table history-table">
                 <caption className="sr-only">
                   ประวัติการทดสอบและผลล่าสุด เปิดเอกสารเพื่อดูรายละเอียด
                 </caption>
@@ -244,18 +244,18 @@ export default function HistoryPage() {
                             : "มี Ground Truth"}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="วันที่สร้าง">
                         <time dateTime={c.created_at}>
                           {new Date(c.created_at).toLocaleDateString("th-TH", {timeZone:"UTC"})}
                         </time>
                       </td>
-                      <td>
+                      <td data-label="ประเภทเอกสาร">
                         {c.document.document_type_name || "ไม่ระบุประเภท"}
                       </td>
-                      <td>
+                      <td data-label="สถานะ">
                         <CaseStatus record={c} />
                       </td>
-                      <td>
+                      <td data-label="ผลล่าสุดตาม Pipeline">
                         {pipelines.filter(p => c.runs.some(r => r.pipeline_id === p.pipeline_id)).map((p) => {
                           const r = [...c.runs]
                             .reverse()
