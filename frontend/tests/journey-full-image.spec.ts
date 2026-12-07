@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { waitForJobResults } from "./job-results";
 
 // Journey C on the real stack: browser, backend and PostgreSQL, with the test-only upstream of
@@ -18,7 +19,18 @@ const custom = (name: string, det_weight: string, rec_weight: string) => ({ name
 type Definition = ReturnType<typeof custom>;
 type Run = { id: string; pipeline_id: string; status: string; final_text: string; document_evaluation?: { character_edits: number; cer: number; exact_match: boolean; line_evaluations?: { character_edits: number }[] } };
 
-async function start(page: Page, request: APIRequestContext, definitions: Definition[]) {
+// Reads a downloaded workbook cell by cell with openpyxl from the E2E backend's own Python (the
+// runner sets E2E_PYTHON), so the file checked is the file the browser saved.
+function readWorkbook(file: string): unknown[][] {
+  const python = process.env.E2E_PYTHON;
+  if (!python) throw new Error("E2E_PYTHON is required to read the exported workbook");
+  const script = "import json,sys;from openpyxl import load_workbook;wb=load_workbook(sys.argv[1],read_only=True);print(json.dumps({'sheets':wb.sheetnames,'rows':[list(r) for r in wb.active.iter_rows(values_only=True)]},default=str))";
+  const book = JSON.parse(execFileSync(python, ["-I", "-c", script, file], { encoding: "utf8" }));
+  expect(book.sheets).toEqual(["ผลการประเมิน OCR"]);
+  return book.rows;
+}
+
+async function start(page: Page, request: APIRequestContext, definitions: Definition[], existing: { name: string; id: string }[] = []) {
   const ids: string[] = [];
   for (const definition of definitions) {
     const response = await request.post(`${api}/api/pipelines`, { data: definition });
@@ -39,13 +51,14 @@ async function start(page: Page, request: APIRequestContext, definitions: Defini
   const options = page.getByTestId("pipeline-options");
   await expect(options.getByRole("checkbox").first()).toBeVisible();
   for (const checkbox of await options.getByRole("checkbox").all()) if (await checkbox.isEnabled()) await checkbox.uncheck();
-  for (const definition of definitions) await options.getByRole("checkbox", { name: `เลือก ${definition.name}`, exact: true }).check();
+  const chosen = [...definitions.map((definition, index) => ({ name: definition.name, id: ids[index] })), ...existing];
+  for (const pipeline of chosen) await options.getByRole("checkbox", { name: `เลือก ${pipeline.name}`, exact: true }).check();
   const resultPromise = waitForJobResults(page);
   await page.getByRole("button", { name: "Run OCR", exact: true }).click();
   const result = await (await resultPromise).json();
-  expect(result.runs.map((r: Run) => r.status)).toEqual(["success", "success", "success"]);
+  expect(result.runs.map((r: Run) => r.status)).toEqual(chosen.map(() => "success"));
   await expect(page).toHaveURL(/\/ground-truth\?edit=1$/);
-  const runs = Object.fromEntries(definitions.map((definition, index) => [definition.name, result.runs.find((r: Run) => r.pipeline_id === ids[index]) as Run]));
+  const runs = Object.fromEntries(chosen.map((pipeline) => [pipeline.name, result.runs.find((r: Run) => r.pipeline_id === pipeline.id) as Run]));
   return { ids, caseId: testCase.id as string, runs };
 }
 
@@ -171,6 +184,33 @@ test("Journey C (1/2): a missing region, a misread character, a split line and a
     }
     expect(saved.ground_truth_raw).toBe(LINES.join("\n"));
 
+    // Export: the workbook the evaluation screen downloads carries the same numbers as the screen,
+    // the API and the values worked out above.
+    await page.getByText("ส่งออก Excel ▾", { exact: true }).click();
+    const exportButton = page.getByRole("button", { name: "เอกสารนี้ — Excel (.xlsx)", exact: true });
+    await expect(exportButton).toBeEnabled();
+    const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
+    expect(download.suggestedFilename()).toBe("OCRLab_Evaluation.xlsx");
+    const file = test.info().outputPath("journey-c1.xlsx");
+    await download.saveAs(file);
+    const rows = readWorkbook(file);
+    const header = rows.findIndex((r) => r[0] === "Pipeline" && r[1] === "CER (%)");
+    expect(header).toBeGreaterThan(0);
+    const summary = new Map(rows.slice(header + 1).filter((r) => typeof r[0] === "string").map((r) => [r[0] as string, r]));
+    const details = rows.filter((r) => typeof r[2] === "string" && (r[0] === "ทั้งเอกสาร" || String(r[0]).startsWith("Field ")));
+    for (const [definition, edits] of [[control, 0], [missing, missingEdits], [split, 4]] as const) {
+      const row = summary.get(definition.name)!;
+      expect(row, definition.name).toBeTruthy();
+      expect(row[1] as number).toBeCloseTo(edits / GT_CHARACTERS, 9);
+      expect(row[1] as number).toBeCloseTo(score(definition).cer, 9);
+      expect((row[3] as number) + (row[4] as number) + (row[5] as number)).toBe(edits);
+      expect(row[7]).toBe("ครบ");
+      const detail = details.filter((r) => r[2] === definition.name);
+      expect(detail).toHaveLength(1);
+      expect(detail[0][8] as number).toBeCloseTo(score(definition).cer, 9);
+    }
+    await page.keyboard.press("Escape");
+
     // Compare results: the Summary shows these three pipelines with exactly these error rates.
     await page.goto("/matrix");
     for (const [definition, edits] of [[control, 0], [missing, missingEdits], [split, 4]] as const) {
@@ -261,6 +301,86 @@ test("Journey C (2/2): two lines in one region, a split line reported right part
     expect(problems).toEqual([]);
     test.info().annotations.push({ type: "image requests answered 429 and retried", description: String(busy.length) });
     expect(busy.length).toBeLessThanOrEqual(8);
+  } finally {
+    for (const id of ids) expect((await request.delete(`${api}/api/pipelines/${id}`)).status()).toBe(204);
+  }
+});
+
+test("Journeys F and E: a pipeline made, disabled and deleted in Settings keeps its scored results", async ({ page, request }) => {
+  test.setTimeout(150_000);
+  const made = `Journey made in Settings ${tag}`, missing = custom("missing (settings)", "thai_ft_v1", "baseline");
+  const { problems } = watch(page);
+  let ids: string[] = [];
+  try {
+    // F: a pipeline is created in the Settings screen from the model catalogue (separate DET and REC).
+    await page.goto("/settings/pipelines");
+    await page.getByRole("button", { name: "เพิ่ม Pipeline", exact: true }).click();
+    await page.getByLabel("ชื่อ Pipeline", { exact: true }).fill(made);
+    for (const [legend, label] of [["2. Text Detection", "DET V5 · thai_ft_v1 · thai_ft_v1"], ["3. Text Recognition", "REC V5 · thai_ft_v1 · thai_ft_v1"]]) {
+      const group = page.locator("fieldset").filter({ has: page.locator("legend", { hasText: legend }) }).last();
+      await group.getByRole("combobox", { name: "Model version", exact: true }).selectOption("5");
+      await group.getByRole("combobox", { name: "Weight / โมเดล", exact: true }).selectOption({ label });
+    }
+    const created = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/pipelines" && r.request().method() === "POST");
+    await page.getByRole("button", { name: "บันทึก Pipeline", exact: true }).click();
+    const createdResponse = await created;
+    expect(createdResponse.status()).toBe(201);
+    const madeId = (await createdResponse.json()).pipeline_id as string;
+    await expect(page.getByRole("heading", { name: made, exact: true })).toBeVisible();
+
+    // It runs and is scored like any other pipeline.
+    const started = await start(page, request, [missing], [{ name: made, id: madeId }]);
+    ids = started.ids;
+    const { runs, caseId } = started;
+    expect(runs[made].final_text).toBe(LINES.join("\n"));
+    const dialog = await reviewDraftAndAskForScores(page);
+    await expect(dialog.getByTestId(`alignment-status-${runs[made].id}`)).toContainText("✓");
+    const confirm = await choose(dialog, runs[missing.name], "กรอบขาด 1 · กรอบเกิน 0 · กรอบตำแหน่งไม่ตรง 0");
+    await confirm.click();
+    const scored = await calculate(page);
+    const edits = (name: string) => scored.find((r) => r.id === runs[name].id)!.document_evaluation!.character_edits;
+    expect([edits(made), edits(missing.name)]).toEqual([0, 23]);
+
+    // F: one pipeline is switched off and the other deleted, both in Settings.
+    await page.goto("/settings/pipelines");
+    const card = (name: string) => page.locator("section").filter({ has: page.getByRole("heading", { name, exact: true }) });
+    await card(missing.name).getByRole("button", { name: "แก้ไข", exact: true }).click();
+    await card(missing.name).getByLabel("เปิดใช้งานสำหรับทดสอบ OCR").uncheck();
+    await card(missing.name).getByRole("button", { name: "บันทึก Pipeline", exact: true }).click();
+    await expect(card(missing.name)).toContainText("ปิดใช้งาน");
+    await card(made).getByRole("button", { name: `ลบ Pipeline ${made}`, exact: true }).click();
+    await card(made).getByRole("button", { name: "ยืนยันลบ Pipeline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: made, exact: true })).toHaveCount(0);
+    const listed = await (await request.get(`${api}/api/pipelines`)).json() as { pipeline_id: string; enabled: boolean }[];
+    expect(listed.some((pipeline) => pipeline.pipeline_id === madeId)).toBe(false);
+    expect(listed.find((pipeline) => pipeline.pipeline_id === ids[0])?.enabled).toBe(false);
+
+    // E: the stored results are unchanged and still shown everywhere they were shown before.
+    const saved = await (await request.get(`${api}/api/test-cases/${caseId}`)).json();
+    for (const name of [made, missing.name]) {
+      const run = saved.runs.find((r: Run) => r.id === runs[name].id) as Run;
+      expect(run.final_text).toBe(runs[name].final_text);
+      expect(run.document_evaluation!.character_edits).toBe(edits(name));
+    }
+    await page.goto(`/test/${caseId}`);
+    await expect(page.getByText(made, { exact: false }).first()).toBeVisible();
+    await expect(page.getByText(missing.name, { exact: false }).first()).toBeVisible();
+    await expect(page.locator("body")).toContainText(percent(23));
+    await page.screenshot({ path: "test-results/journey/f-retired-detail.png", fullPage: true });
+    await page.goto("/history");
+    await expect(page.locator(`a[href*="${caseId}"]`).first()).toBeVisible();
+    // The comparison lists active pipelines only (product behaviour since before this work: the
+    // matrix scope drops include_archived). Summary and Detailed agree on that membership.
+    await page.goto("/matrix");
+    const summary = page.getByRole("table", { name: "สรุปผลราย Pipeline" });
+    await expect(summary.locator("tbody tr").first()).toBeVisible();
+    for (const name of [made, missing.name]) await expect(summary.locator("tbody tr").filter({ hasText: name })).toHaveCount(0);
+    await page.screenshot({ path: "test-results/journey/f-retired-summary.png", fullPage: true });
+    await page.goto("/matrix?mode=detailed");
+    const all = page.getByRole("table", { name: "All Pipelines" });
+    await expect(all.locator("tbody tr").first()).toBeVisible();
+    for (const name of [made, missing.name]) await expect(all.locator("tbody tr").filter({ hasText: name })).toHaveCount(0);
+    expect(problems).toEqual([]);
   } finally {
     for (const id of ids) expect((await request.delete(`${api}/api/pipelines/${id}`)).status()).toBe(204);
   }
