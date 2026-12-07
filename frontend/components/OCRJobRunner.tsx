@@ -11,17 +11,20 @@ import DebugPanel from "@/components/DebugPanel";
 const iso=(value?:string|null)=>{if(!value)return null;const time=new Date(value);return Number.isNaN(time.getTime())?null:time.toISOString();};
 
 const active=(job:OCRJob)=>job.status==="queued"||job.status==="running";
-type JobState="queued"|"running"|"recovering"|"completed"|"partial_success"|"failed"|"retry_exhausted"|"cancelled";
+type JobState="queued"|"running"|"recovering"|"completed"|"partial_success"|"failed"|"retry_exhausted"|"cancelled"|"unknown";
+const SERVER_STATES=new Set<string>(["queued","completed","partial_success","failed","cancelled"]);
 /** Presentation state from server fields only; "recovering" = a later automatic attempt. */
 function jobState(job:OCRJob):JobState{
  if(job.status==="running")return (job.attempt_count??1)>1?"recovering":"running";
  if(job.status==="failed"&&job.error_code==="OCR_JOB_RETRY_EXHAUSTED")return "retry_exhausted";
- return job.status;
+ // A status this page does not know (an older or newer server) is shown as such and never breaks the page.
+ return SERVER_STATES.has(job.status)?job.status as JobState:"unknown";
 }
 const STATE_LABEL:Record<JobState,(job:OCRJob)=>string>={
  queued:()=>"รอคิว",running:()=>"กำลังทำงาน",recovering:job=>`กำลังกู้คืน · รอบ ${job.attempt_count}/${job.max_attempts??"—"}`,
  completed:()=>"✓ เสร็จสิ้น",partial_success:()=>"⚠ สำเร็จบางส่วน",failed:()=>"✕ ล้มเหลว",
  retry_exhausted:job=>`✕ หยุดหลังลองครบ ${job.max_attempts??job.attempt_count} รอบ`,cancelled:()=>"ยกเลิกแล้ว",
+ unknown:()=>"ไม่ทราบสถานะ",
 };
 const tone=(state:JobState)=>state==="completed"?"border-emerald-300 bg-emerald-50":state==="partial_success"||state==="recovering"?"border-amber-300 bg-amber-50"
  :state==="failed"||state==="retry_exhausted"?"border-red-300 bg-red-50":"border-sky-200 bg-sky-50";
@@ -155,7 +158,7 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
    {key:"poll_failures",label:"การตรวจสถานะล้มเหลวติดกัน",value:pollFailures},
    {key:"attempt_count",label:"รอบการประมวลผล (server)",value:job.attempt_count},{key:"max_attempts",label:"รอบสูงสุด",value:job.max_attempts},{key:"error_code",label:"Error code",value:job.error_code},
    {key:"verifying",label:"กำลังตรวจผลที่บันทึก",value:verifying},
-   ...job.run_ids.map((id,i)=>({key:`run_${i}`,label:`Run ${i+1}`,value:id})),
+   ...(job.run_ids??[]).map((id,i)=>({key:`run_${i}`,label:`Run ${i+1}`,value:id})),
   ]}]}/>}
  </section>;
 }

@@ -30,6 +30,15 @@ async function show(page: Page, job: Job) {
   return s;
 }
 
+test("a job status the page does not know is labelled as unknown and the page keeps working", async ({ page }) => {
+  // Also without run_ids: an incomplete answer must not break the page (it did, in the debug entries).
+  await show(page, { status: "paused_by_newer_server", completed_units: 0, failed_units: 0, progress_percent: 0, run_ids: undefined });
+  const progress = page.getByTestId("ocr-job-progress");
+  await expect(progress).toHaveAttribute("data-job-state", "unknown");
+  await expect(progress.getByTestId("ocr-job-state")).toHaveText("ไม่ทราบสถานะ");
+  await expect(page.getByRole("link", { name: /2\. Global Layout/ })).toBeVisible();
+});
+
 for (const { name, job, badge, sentence } of states) {
   test(`job state ${name}: text label, server numbers, no estimate`, async ({ page }) => {
     const s = await show(page, job);
