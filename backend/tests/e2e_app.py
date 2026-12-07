@@ -13,6 +13,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import Settings
 from app.integrations.model_gateway import ModelGatewayClient
 from app.main import create_app
+from tests.journey_fixture import upstream as journey_upstream
 from tests.upstream_fixture import response
 
 database_url = os.environ.get("TEST_DATABASE_URL", "")
@@ -20,8 +21,11 @@ url = make_url(database_url)
 if url.host not in {"127.0.0.1", "localhost"} or not url.database.endswith("_test"):
     raise RuntimeError("E2E requires an explicit local PostgreSQL *_test database")
 
+# The journey page (tests/journey_fixture.py) gets the answer of a detector with a known
+# behaviour; every other image gets the fixed answer the rest of the suite relies on.
 ModelGatewayClient._client = lambda self, timeout=None: httpx.AsyncClient(
-    transport=httpx.MockTransport(response), timeout=timeout or 10,
+    transport=httpx.MockTransport(lambda request: journey_upstream(request) or response(request)),
+    timeout=timeout or 10,
 )
 app = create_app(Settings(
     _env_file=None, database_url=database_url,
