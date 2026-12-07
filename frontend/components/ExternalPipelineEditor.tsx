@@ -63,6 +63,10 @@ export default function ExternalPipelineEditor({pipeline, onSaved, onCancel}: {
         <label className="field">External Provider<select className="select" required value={providerId} onChange={e => setProviderId(e.target.value)}>
           <option value="">เลือก Provider</option>{providers.map(value => <option key={value.id} value={value.id}>{value.name}{value.enabled === false ? " (ปิดใช้งาน)" : ""}</option>)}
         </select></label>
+        {!providers.length && !error && <div className="rounded-lg border border-dashed p-4 text-sm text-slate-700" data-testid="saved-providers-empty">
+          <p>ยังไม่มี Provider ที่บันทึกไว้ให้เลือก</p>
+          <button type="button" className="button secondary mt-2" onClick={() => setMode("managed")}>กรอก Endpoint และ API Key เพื่อสร้าง Provider</button>
+        </div>}
         {provider && <><p className="break-all text-sm">{provider.endpoint}</p><button type="button" className="button secondary" onClick={() => setMode("managed")}>แก้ไข Endpoint และ API Key</button></>}
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/>เปิดใช้งานสำหรับทดสอบ OCR</label>
         <div className="flex justify-end gap-2"><button type="button" className="button secondary" onClick={onCancel}>ยกเลิก</button><button className="button primary" disabled={!provider} type="submit">{busy ? "กำลังบันทึก…" : "บันทึก Pipeline"}</button></div>

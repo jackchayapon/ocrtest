@@ -5,7 +5,7 @@ import type {ExternalOCRProvider} from "@/types";
 import ManagedProviderForm from "./ManagedProviderForm";
 
 export default function ManagedProviderRegistry({onChanged}: {onChanged: () => void}) {
-  const [providers, setProviders] = useState<ExternalOCRProvider[]>([]);
+  const [providers, setProviders] = useState<ExternalOCRProvider[] | null>(null);
   const [editing, setEditing] = useState<ExternalOCRProvider | null>(null);
   const [remove, setRemove] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -20,7 +20,12 @@ export default function ManagedProviderRegistry({onChanged}: {onChanged: () => v
   return <section className="panel p-5 space-y-4" aria-label="จัดการ External Providers">
     <h2 className="font-semibold">External Providers ที่จัดการในระบบ</h2>
     {error && <p role="alert" className="error-banner">{error}</p>}
-    {providers.map(provider => <div key={provider.id} className="rounded-lg border p-4 space-y-2">
+    {providers === null && !error && <p role="status" className="text-sm text-slate-600">กำลังโหลด Provider…</p>}
+    {providers?.length === 0 && <div className="rounded-lg border border-dashed p-4 text-sm text-slate-700" data-testid="providers-empty">
+      <p className="font-medium">ยังไม่มี External Provider ที่บันทึกในระบบ</p>
+      <p>เพิ่มได้จาก “เพิ่ม Pipeline” → แหล่งโมเดล “โมเดลภายนอก (External OCR API)” แล้วกรอก Endpoint และ API Key · Provider ที่ตั้งค่าไว้บน Server จะแสดงเป็นตัวเลือกตอนสร้าง Pipeline</p>
+    </div>}
+    {providers?.map(provider => <div key={provider.id} className="rounded-lg border p-4 space-y-2">
       <p className="font-medium">{provider.name} · {provider.enabled ? "เปิดใช้งาน" : "ปิดใช้งาน"}</p>
       <p className="break-all text-sm">{provider.endpoint}</p>
       <p className="text-sm">{provider.response_adapter} · {provider.auth_mode === "none" ? "ไม่ใช้ API Key" : provider.api_key_configured ? "ตั้งค่า API Key แล้ว" : "ยังไม่มี API Key"}</p>
