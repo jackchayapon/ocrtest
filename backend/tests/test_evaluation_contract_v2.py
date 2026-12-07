@@ -168,12 +168,18 @@ def test_c2_2_rejects_double_counting_a_box_or_a_line():
 
 
 def test_c2_2_document_and_group_levels_are_consistent():
-    """Group edits and document edits use different alignments and need not add up; here the
-    texts are aligned the same way, so they do, and the document denominator is all GT characters."""
+    """The document score is the sum over the groups (scoring revision 2). Hand count: the merged
+    group is lines 1 and 2 joined by one space, 19 + 1 + 25 = 45 characters; then 21 and 20. One
+    substituted digit in line 3: 1 / 86. Line breaks between groups are not characters."""
     wrong = det(TEXTS[2].replace("7", "8"), BOXES[2])
     result = compare([merged(), wrong, det(TEXTS[3], BOXES[3])], links=MERGE_LINKS)
-    assert sum(edits(result)) == result["document_metrics"]["character_edits"] == 1
-    assert result["document_metrics"] == compact_comparison("\n".join(r["prediction"] for r in result["rows"]), DOCUMENT)
+    assert edits(result) == [0, 1, 0]
+    assert [row["metrics"]["gt_characters"] for row in result["rows"]] == [45, 21, 20]
+    score = result["document_metrics"]
+    assert (score["character_edits"], score["gt_characters"], score["exact_match"]) == (1, 86, False)
+    assert score["cer"] == pytest.approx(1 / 86)
+    # The text-sequence comparison is reported beside it, under its own name.
+    assert result["sequence_metrics"] == compact_comparison("\n".join(d["text"] for d in [merged(), wrong, det(TEXTS[3], BOXES[3])]), DOCUMENT)
 
 
 # ---- C2-3 ambiguous overlap ----------------------------------------------------------------
@@ -224,7 +230,10 @@ def test_c2_4_far_away_box_is_extra_not_forced_onto_a_line():
     far = det("stamp", [430, 400, 490, 420])
     result = compare([det(t, b) for t, b in zip(TEXTS, BOXES, strict=True)] + [far])
     assert result["proposals"] == [] and result["extra"] == 1
-    assert result["rows"][-1]["kind"] == "extra" and result["document_metrics"]["character_edits"] == len("stamp") + 1
+    # Five inserted characters, nothing else: the extra box is its own group (no separator edit).
+    score = result["document_metrics"]
+    assert result["rows"][-1]["kind"] == "extra" and (score["character_edits"], score["gt_characters"]) == (5, 85)
+    assert score["exact_match"] is False
 
 
 def test_swapped_nearby_fields_keep_their_geometric_owner():
@@ -326,8 +335,10 @@ def test_an_empty_link_list_is_a_decision_not_a_request_for_geometry():
 def _scored_run(contract):
     from datetime import datetime, timezone
     evaluation = {"evaluated_at": datetime(2026, 12, 7, tzinfo=timezone.utc).isoformat()}
-    if contract == 2:
+    if contract in (2, "superseded"):
         evaluation["contract_version"] = 2
+    if contract == 2:
+        evaluation["contract_revision"] = 2
     return NS(id=f"run-{contract}", status="success", document_evaluation=evaluation, fields=[],
               metric_records=[NS(text_kind="final", cer=0.1, created_at=None)], created_at=None)
 
@@ -342,6 +353,10 @@ def test_analytics_cohort_excludes_the_other_contract(cohort):
     assert (MatrixService.evaluation(case, v1, cohort, excluded) is None) == (cohort == 2)
     assert (MatrixService.evaluation(case, v2, cohort, excluded) is None) == (cohort == 1)
     assert len(excluded) == 1
+    # A v2 score of the superseded scoring revision 1 (no contract_revision) is in neither cohort.
+    old, superseded = _scored_run("superseded"), set()
+    assert MatrixService.evaluation(case, old, cohort, excluded, superseded) is None
+    assert len(excluded) == 2 and superseded == {("case", "run-superseded")}
     # Without a cohort rule (legacy static callers) both are eligible, as before v2 existed.
     assert MatrixService.evaluation(case, v1) and MatrixService.evaluation(case, v2)
 
@@ -357,4 +372,7 @@ def test_snapshot_without_marker_is_v1_and_v2_marker_is_only_written_for_v2():
     none = field_snapshot({"cer": 0}, aligned=None, field_id="f", evaluated_at="t")
     assert "contract_version" not in v1 and "contract_version" not in none
     assert snapshot_contract_version(v1) == 1 and snapshot_contract_version(v2) == 2
+    assert (v2["contract_revision"], v2["scoring"]) == (2, "correspondence_groups")
+    # Stored by c86cb8e: v2 marker without a revision = scoring revision 1 = superseded (0).
+    assert snapshot_contract_version({"cer": 0, "contract_version": 2}) == 0
     assert snapshot_contract_version(None) == 1

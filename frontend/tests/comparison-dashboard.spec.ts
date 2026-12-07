@@ -357,12 +357,12 @@ test("Evaluation Contract cohort: one version at a time, never mixed in averages
  // Row 1, whole-document case: its contract is the marker of each run's document evaluation.
  const c=sample("cohort-row");c.evaluation_mode="whole_document";c.ground_truth_raw="กข";c.document_gt_confirmed_at="2026-10-07";
  c.runs=[{...c.runs[0],id:"run-v1",pipeline_id:ids[0],status:"success",metrics:{cer:.05,wer:1,exact_match:false}},
-  {...c.runs[0],id:"run-v2",pipeline_id:ids[1],status:"success",metrics:{cer:.01,wer:1,exact_match:false},document_evaluation:{...evaluation,cer:.01,prediction:"x",mode:"whole_document",evaluated_at:"2026-12-07T00:00:00Z",contract_version:2}}];
+  {...c.runs[0],id:"run-v2",pipeline_id:ids[1],status:"success",metrics:{cer:.01,wer:1,exact_match:false},document_evaluation:{...evaluation,cer:.01,prediction:"x",mode:"whole_document",evaluated_at:"2026-12-07T00:00:00Z",contract_version:2,contract_revision:2}}];
  // Row 2, per-Field case: its contract is the highest marker of its confirmed Field evaluations
  // (MatrixService.run_contract). The run of the other pipeline has no score: it has no contract
  // and is shown as it is in both views.
  const f=sample("cohort-field");
- f.runs[0]={...f.runs[0],metrics:{cer:.2,wer:1,exact_match:false},fields:[{...f.runs[0].fields![0],evaluation:{...evaluation,cer:.2,contract_version:2} as FieldComparison}]};
+ f.runs[0]={...f.runs[0],metrics:{cer:.2,wer:1,exact_match:false},fields:[{...f.runs[0].fields![0],evaluation:{...evaluation,cer:.2,contract_version:2,contract_revision:2} as FieldComparison}]};
  f.runs[1]={...f.runs[1],metrics:{cer:null,wer:null,exact_match:null},fields:[{...f.runs[1].fields![0],evaluation:null}]} as unknown as TestCase["runs"][number];
  await page.route("**/api/history*",r=>r.fulfill({json:[c,f]}));
  await page.goto("/matrix?mode=detailed");
@@ -396,18 +396,45 @@ test("Evaluation Contract cohort: one version at a time, never mixed in averages
  await expect(notice).toContainText("แสดงเฉพาะ v1");
 });
 
+// V3.1 (MET-2): a v2 score stored by scoring revision 1 (v2 marker, no contract_revision) is in
+// neither cohort. It is shown as what it is in both views, never as a number, never as the best.
+test("Evaluation Contract cohort: a superseded v2 score is left out of both views and labelled",async({page})=>{
+ await fixtures(page);
+ await page.route("**/api/analytics/summary*",r=>{const v=new URL(r.request().url()).searchParams.get("contract_version")==="2"?2:1;return r.fulfill({json:{history_cases:1,contract_version:v,other_contract_results:v===2?2:1,superseded_results:1}});});
+ const c=sample("cohort-old");c.evaluation_mode="whole_document";c.ground_truth_raw="กข";c.document_gt_confirmed_at="2026-10-07";
+ c.runs=[{...c.runs[0],id:"run-v1",pipeline_id:ids[0],status:"success",metrics:{cer:.05,wer:1,exact_match:false}},
+  {...c.runs[0],id:"run-old",pipeline_id:ids[1],status:"success",metrics:{cer:0,wer:0,exact_match:true},document_evaluation:{...evaluation,cer:0,prediction:"x",mode:"whole_document",evaluated_at:"2026-12-07T00:00:00Z",contract_version:2}}];
+ await page.route("**/api/history*",r=>r.fulfill({json:[c]}));
+ const label="ประเมินด้วย Evaluation Contract v2 สูตรเดิม (revision 1) — ต้องคำนวณใหม่ · ไม่เทียบในมุมมองนี้";
+ const row=async()=>{const summary=page.locator("details>summary").filter({hasText:"เปรียบเทียบรายชุดทดสอบ"});if(!await summary.locator("..").evaluate(e=>e.hasAttribute("open")))await summary.click();return page.getByRole("table",{name:"เปรียบเทียบรายชุดทดสอบ"}).locator("tbody tr").filter({hasText:"cohort-old.png"});};
+ await page.goto("/matrix?mode=detailed");
+ const notice=page.getByTestId("contract-cohort-notice");
+ // v1 view: the only left-out result is the superseded one; it is not called a v2 result.
+ await expect(notice).toHaveText(/มี 1 ผลที่ไม่นำมาเฉลี่ยรวม.*0 ผลคำนวณด้วย Evaluation Contract v2.*1 ผลเป็น v2 สูตรเดิม \(revision 1\).*แสดงเฉพาะ v1/);
+ let cells=(await row()).locator("td");
+ await expect(cells.nth(2)).toContainText(label);await expect(cells.nth(2)).not.toContainText("0.0%");
+ await expect(cells.nth(1)).toHaveClass(/comparison-cer-best/);
+ // v2 view: still left out, and the 0% it stored is never the lowest CER of the row.
+ await page.getByRole("combobox",{name:"สัญญาการประเมิน",exact:true}).selectOption("2");
+ await expect(notice).toHaveText(/มี 2 ผลที่ไม่นำมาเฉลี่ยรวม.*1 ผลคำนวณด้วย Evaluation Contract v1.*1 ผลเป็น v2 สูตรเดิม.*แสดงเฉพาะ v2/);
+ cells=(await row()).locator("td");
+ await expect(cells.nth(2)).toContainText(label);
+ await expect((await row()).locator(".comparison-cer-best")).toHaveCount(0);
+ expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(0);
+});
+
 // The side-by-side examples only pair two runs scored under the chosen contract.
 test("Evaluation Contract cohort: side-by-side examples never pair runs of different contracts",()=>{
  const c=sample("pair");
  expect(comparisonExamples([c],ids[0],ids[1],1)).toHaveLength(1);
  expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(0);
- c.runs[1].fields![0].evaluation={...c.runs[1].fields![0].evaluation!,contract_version:2} as FieldComparison;
+ c.runs[1].fields![0].evaluation={...c.runs[1].fields![0].evaluation!,contract_version:2,contract_revision:2} as FieldComparison;
  expect(comparisonExamples([c],ids[0],ids[1],1)).toHaveLength(0);
  expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(0);
  expect(comparisonExamples([c],ids[0],ids[1])).toHaveLength(1); // without a cohort: unchanged behaviour
- c.runs[0].fields![0].evaluation={...c.runs[0].fields![0].evaluation!,contract_version:2} as FieldComparison;
+ c.runs[0].fields![0].evaluation={...c.runs[0].fields![0].evaluation!,contract_version:2,contract_revision:2} as FieldComparison;
  expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(1);
  // An unconfirmed Field's evaluation does not decide the contract (the server ignores it too).
- const u=sample("pair-unconfirmed");u.runs.forEach(r=>{r.fields![0].confirmed_at=null;r.fields![0].evaluation={...r.fields![0].evaluation!,contract_version:2} as FieldComparison;});
+ const u=sample("pair-unconfirmed");u.runs.forEach(r=>{r.fields![0].confirmed_at=null;r.fields![0].evaluation={...r.fields![0].evaluation!,contract_version:2,contract_revision:2} as FieldComparison;});
  expect(comparisonExamples([u],ids[0],ids[1],1)).toHaveLength(1);
 });

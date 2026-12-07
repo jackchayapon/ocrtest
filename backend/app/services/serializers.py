@@ -1,6 +1,12 @@
 from datetime import timezone
 
-from app.services.evaluation_snapshot import document_texts, field_prediction, run_alignment
+from app.services.correspondence_scoring import grouped_compare
+from app.services.evaluation_snapshot import (
+    document_texts,
+    field_prediction,
+    run_alignment,
+    scored_pairs,
+)
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
 
@@ -10,7 +16,10 @@ def field_json(field, detail=False, *, summary=False, alignment=None):
     evaluation = field.evaluation
     if detail and evaluation:
         prediction = field_prediction(evaluation, alignment, field.ocr_text or "")
-        evaluation = {**evaluation, **compare_field(prediction, field.ground_truth_raw or "")}
+        pairs = scored_pairs(evaluation, alignment)
+        # A grouped (v2) evaluation is detailed group by group; its stored totals are the score.
+        evaluation = {**evaluation, **(grouped_compare(pairs) if pairs else
+                                       compare_field(prediction, field.ground_truth_raw or ""))}
         if evaluation.get("alignment_applied"):
             evaluation["prediction"] = prediction
     return {"id": field.id, "pipeline_run_id": field.pipeline_run_id,
@@ -134,7 +143,10 @@ def run_json(record, detail=False, *, summary=False):
             case.ground_truth_raw or "")
         # Aligned text cannot be rebuilt by a client from final_text, so it accompanies the
         # snapshot in every view; unaligned bulk views stay lean (final_text is the prediction).
-        data["document_evaluation"] = {**snapshot, **(compare_field(prediction, reference) if detail else {}),
+        pairs = scored_pairs(snapshot, alignment)
+        data["document_evaluation"] = {
+            **snapshot,
+            **((grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}),
             "prediction": prediction, "ground_truth_raw": reference, "line_confidences": confidences}
         if detail and "line_evaluations" in snapshot:
             from app.services.line_evaluation import line_evaluations

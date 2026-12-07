@@ -1,6 +1,7 @@
 "use client";
 import {useState} from "react";
 import CharacterErrorSummary from "./CharacterErrorSummary";
+import ContractScoreNote from "./ContractScoreNote";
 import {exportEvaluationReport,exportEvaluationExcel} from "@/lib/api";
 const evaluationDefault:AnalysisMode={highlight:true,details:false};
 import AnalysisMenu, {type AnalysisMode} from "./AnalysisMenu";
@@ -95,6 +96,7 @@ export default function GlobalFieldEvaluation({fields,saved,runs,mode,documentGT
        <section aria-label="Metrics" data-testid={evaluation?"global-evaluation":"not-evaluated"} className="my-4 rounded-lg bg-slate-50 p-3">
         <dl className="grid grid-cols-2 gap-2">{[["Confidence",pct(whole?run.confidence:lines?(run.document_evaluation?.alignment_applied?(run.document_evaluation.line_confidences?.[row.line]??null):confidenceByRun.get(run.id)?.[row.line]):field?.confidence)],["CER",pct(evaluation?.cer)],["WER",pct(evaluation?.wer)],["Exact Match",evaluation?(evaluation.exact_match?"✓ Yes":"✕ No"):"—"]].map(([label,value])=><div key={label}><dt className="text-xs text-slate-500">{label}</dt><dd className="font-semibold">{value}</dd></div>)}</dl>
         {!evaluation&&<p className="mt-2 text-xs text-slate-500">ยังไม่ประเมิน — กลับไปกรอก GT แล้วยืนยันเพื่อคำนวณ</p>}
+        {evaluation&&!lines&&<ContractScoreNote evaluation={evaluation}/>}
        </section>
        {!lines&&<CharacterErrorSummary key={JSON.stringify([run.id,row.id,mode,evaluation,row.gt])} caseId={saved.id} pipelineId={run.pipeline_id} fieldId={whole?undefined:row.id} mode={mode} evaluation={evaluation} onOpenDetails={()=>setOverlay({run,fieldId:whole||lines?null:row.id,kind:"stats"})}
         unavailable={row.dirty?"แก้ไข GT แล้ว — ต้องยืนยันคำนวณใหม่":failed?"Pipeline ประมวลผลไม่สำเร็จ":!evaluation?"ยังไม่มี GT ที่ยืนยันหรือผลประเมินล้าสมัย":undefined}/>}

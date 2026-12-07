@@ -2,7 +2,11 @@ export type EvaluationMode = "whole_document" | "per_field";
 export type PipelineId = string;
 export type ROI = { x1: number; y1: number; x2: number; y2: number };
 export type ROISource = "auto" | "manual" | "none";
-export type FieldComparison = Metrics & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number; normalized_ocr: string; normalized_ground_truth: string; spans: { kind: "equal" | "substitution" | "insertion" | "deletion"; text: string; missing?: string | null }[] };
+/** Evaluation Contract v2 markers of a stored score. `contract_revision` 2 = the score is the sum over the confirmed
+ *  correspondence groups and `sequence_metrics` is the separate text-sequence comparison (stored OCR order against the
+ *  document GT, no correspondence). A v2 score without `contract_revision` was stored by scoring revision 1. */
+export type ContractMarkers = { contract_version?: number; contract_revision?: number; scoring?: "correspondence_groups"; sequence_metrics?: Metrics & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number } };
+export type FieldComparison = Metrics & ContractMarkers & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number; normalized_ocr: string; normalized_ground_truth: string; spans: { kind: "equal" | "substitution" | "insertion" | "deletion"; text: string; missing?: string | null }[] };
 export type GlobalField = {id: string; field_index: number; roi: ROI; source: "auto" | "manual"; ground_truth_raw: string | null; ground_truth_normalized?: string | null; confirmed_at: string | null};
 export type OCRField = { global_field_id?: string | null; status?: "success" | "error"; diagnostics?: Record<string, unknown> | null; id: string; pipeline_run_id: string; field_index: number; geometry: Partial<OCRBox>; ocr_text: string; confidence: number | null; ground_truth_raw: string | null; ground_truth_normalized: string | null; confirmed_at: string | null; evaluation: FieldComparison | null };
 export type FieldSummary = { confirmed_fields: number; total_fields: number; cer: number | null; wer: number | null; exact_match: boolean | null };
@@ -13,7 +17,7 @@ export type Category = { id: string; code: string; display_name: string };
 export type Metrics = { cer: number | null; wer: number | null; exact_match: boolean };
 export type OCRBox = { bbox: [number, number, number, number]; polygon?: [number, number][] | null; crop_bbox?: [number, number, number, number] | null; crop_polygon?: [number, number][] | null; text: string; confidence: number | null; det_confidence?: number | null; rec_confidence?: number | null };
 export type PipelineRun = {
-  document_evaluation?: (FieldComparison & {prediction: string; alignment_applied?: boolean; ground_truth_raw?: string; line_confidences?: (number|null)[]|null; mode: "whole_document"; evaluated_at: string; contract_version?: number; line_evaluations?: FieldComparison[]}) | null;
+  document_evaluation?: (FieldComparison & {prediction: string; alignment_applied?: boolean; ground_truth_raw?: string; line_confidences?: (number|null)[]|null; mode: "whole_document"; evaluated_at: string; line_evaluations?: FieldComparison[]}) | null;
   id: string; pipeline_id: string; pipeline_name: string; status: "success" | "error";
   raw_text: string | null; final_text: string | null; text: string | null; normalized_text: string | null;
   confidence: number | null; processing_time_ms: number | null; boxes: OCRBox[];
@@ -88,7 +92,7 @@ export type AnalyticsSummary = {
   test_cases: number; history_cases: number; latest_results: number; evaluated_results: number;
   evaluated_cases: number; evaluated_pipelines: number; coverage: number | null;
   minimum_samples: number; fastest_progress: number; fastest: MatrixRow | null; lowest_cer_ties: number;
-  contract_version?: 1 | 2; other_contract_results?: number;
+  contract_version?: 1 | 2; other_contract_results?: number; superseded_results?: number;
   lowest_cer: null | {cer: number; pipeline_id: string; pipeline_name: string; retired: boolean;
     run_id: string; test_case_id: string; filename: string; page_number: number | null;
     evaluated_at: string; date_source: "evaluation" | "metric" | "run"; evaluation_mode: string; href: string};

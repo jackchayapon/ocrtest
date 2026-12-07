@@ -1,7 +1,8 @@
 """Evaluation Contract v2 correspondence for full-image OCR (OCRLab_Evaluation_Contract_V2.md).
 
 v2 changes WHICH detected regions are compared with WHICH Ground Truth lines, never how a pair
-is scored: CER/WER, normalization and the document-level line collapse are the v1 functions.
+is scored: CER/WER and normalization are the v1 functions. The document score is the sum over the
+confirmed units (``correspondence_scoring``, scoring revision 2), not one comparison of joined text.
 
 A correspondence is a list of *links*. A link joins one or more detected boxes to one or more
 consecutive GT references and is scored as one unit:
@@ -81,7 +82,7 @@ def propose(references, boxes):
     geometry_available = bool(boxes) and all(rois.values()) and all(b.get("bbox") for b in boxes)
     if not geometry_available:
         return dict(links=[], proposals=order_proposals(references, boxes), unresolved=[b["id"] for b in boxes],
-                    extra=[], geometry_available=False)
+                    ambiguous=[], extra=[], geometry_available=False)
     certain, ambiguous, displaced = {}, [], []
     for box in boxes:
         candidates = sorted(((overlap_small(box["bbox"], rois[r["id"]]), r["id"]) for r in references),
@@ -124,7 +125,9 @@ def propose(references, boxes):
             proposals.append(_proposal(box, [min(near)[4]], "displaced", references))
         else:
             extra.append(box["id"])
-    return dict(links=links, proposals=proposals, unresolved=unresolved, extra=extra, geometry_available=True)
+    # In geometry mode every unresolved box is ambiguous: it overlaps several GT lines equally.
+    return dict(links=links, proposals=proposals, unresolved=unresolved, ambiguous=list(unresolved), extra=extra,
+                geometry_available=True)
 
 
 def order_proposals(references, boxes):

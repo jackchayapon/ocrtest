@@ -13,7 +13,7 @@ def _v2(payload, links, extra=()):
             "extra_box_ids": list(extra)}
 
 
-def test_v2_text_only_confirmation_scores_with_v1_formula_and_is_marked(client, document, registered_catalog, settings):
+def test_v2_text_only_confirmation_scores_the_confirmed_groups_and_is_marked(client, document, registered_catalog, settings):
     root, field, run_id, payload = setup_case(client, document, settings)
     fid = next(r for r in client.get(root).json()["runs"] if r["id"] == run_id)["fields"][0]["id"]
     box = [f"{fid}:{i}" for i in range(3)]  # stored order: B, A, extra
@@ -44,9 +44,16 @@ def test_v2_text_only_confirmation_scores_with_v1_formula_and_is_marked(client, 
     evaluated = client.post(root + "/evaluate", json=dict(mode="auto", global_field_ids=[field["id"]], require_complete_gt=True))
     assert evaluated.status_code == 200, evaluated.text
     target = next(r for r in evaluated.json()["runs"] if r["id"] == run_id)
-    expected = compact_comparison("A\nB\n\nextra", "A\nB\nmissing")
-    assert target["document_evaluation"]["cer"] == expected["cer"]
-    assert target["document_evaluation"]["contract_version"] == 2
+    # Hand count: A/A and B/B are exact; "missing" has no box (7 deletions); "extra" has no GT line
+    # (5 insertions). 12 edits over 1 + 1 + 7 GT characters. The four groups in unit order.
+    scored = target["document_evaluation"]
+    assert (scored["character_edits"], scored["gt_characters"], scored["exact_match"]) == (12, 9, False)
+    assert scored["cer"] == 12 / 9 and target["metrics"]["cer"] == 12 / 9
+    assert [line["character_edits"] for line in scored["line_evaluations"]] == [0, 0, 7, 5]
+    assert (scored["contract_version"], scored["contract_revision"]) == (2, 2)
+    # Text sequence, stored OCR order "B A extra" against "A B missing": B>A, A>B, 5 substitutions
+    # and 2 deletions in "missing" = 9 / 11. Reported apart; it is not the score.
+    assert (scored["sequence_metrics"]["character_edits"], scored["sequence_metrics"]["gt_characters"]) == (9, 11)
     assert target["final_text"] == "B\nA\nextra"  # raw OCR untouched
     for other in evaluated.json()["runs"]:
         if other["id"] != run_id:
@@ -79,7 +86,10 @@ def test_v2_text_only_confirmation_scores_with_v1_formula_and_is_marked(client, 
     evaluated = client.post(root + "/evaluate", json=dict(mode="auto", global_field_ids=[field["id"]], require_complete_gt=True))
     target = next(r for r in evaluated.json()["runs"] if r["id"] == run_id)
     assert "contract_version" not in target["document_evaluation"]
-    assert target["document_evaluation"]["cer"] == expected["cer"]  # same pairing, same score under v1
+    # v1 on the same pairing keeps the v1 rule: one comparison of "A B extra" with "A B missing",
+    # 5 substitutions + 2 deletions = 7 / 11.
+    assert target["document_evaluation"]["cer"] == 7 / 11
+    assert compact_comparison("A\nB\n\nextra", "A\nB\nmissing")["cer"] == 7 / 11
 
 
 def test_v2_and_v1_fields_are_rejected_on_the_wrong_contract(client, document, registered_catalog, settings):

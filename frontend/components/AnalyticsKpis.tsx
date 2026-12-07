@@ -4,10 +4,16 @@ import { percent } from "@/components/MatrixTable";
 import type { AnalyticsSummary } from "@/types";
 
 /** Results scored under the other Evaluation Contract are left out, never averaged in: say so. */
-export function ContractCohortNotice({summary}: {summary: Pick<AnalyticsSummary, "contract_version" | "other_contract_results">}) {
-  const other = summary.other_contract_results ?? 0;
-  return other > 0 ? <p role="status" className="notice-banner" data-testid="contract-cohort-notice">
-    มี {other} ผลที่คำนวณด้วยสัญญาการประเมินคนละเวอร์ชัน (Evaluation Contract v{summary.contract_version === 2 ? 1 : 2}) จึงไม่นำมาเฉลี่ยรวมในหน้านี้ · หน้านี้แสดงเฉพาะ v{summary.contract_version ?? 1}</p> : null;
+export function ContractCohortNotice({summary}: {summary: Pick<AnalyticsSummary, "contract_version" | "other_contract_results" | "superseded_results">}) {
+  const other = summary.other_contract_results ?? 0, superseded = Math.min(summary.superseded_results ?? 0, other);
+  const shown = summary.contract_version ?? 1, otherVersion = shown === 2 ? 1 : 2;
+  if (other <= 0) return null;
+  // v2 scores of scoring revision 1 are in neither cohort until they are recalculated: counted apart.
+  return <p role="status" className="notice-banner" data-testid="contract-cohort-notice">
+    {superseded === 0
+      ? <>มี {other} ผลที่คำนวณด้วยสัญญาการประเมินคนละเวอร์ชัน (Evaluation Contract v{otherVersion}) จึงไม่นำมาเฉลี่ยรวมในหน้านี้</>
+      : <>มี {other} ผลที่ไม่นำมาเฉลี่ยรวมในหน้านี้: {other - superseded} ผลคำนวณด้วย Evaluation Contract v{otherVersion} และ <span data-testid="superseded-results">{superseded} ผลเป็น v2 สูตรเดิม (revision 1) ที่ต้องเปิดชุดทดสอบแล้วคำนวณใหม่</span></>}
+    {" "}· หน้านี้แสดงเฉพาะ v{shown}</p>;
 }
 
 export default function AnalyticsKpis({summary}: {summary: AnalyticsSummary}) {

@@ -1,5 +1,5 @@
 {
- "_comment": "Shared by backend/tests/test_run_contract_parity.py (MatrixService.run_contract) and frontend/tests/run-contract-parity.spec.ts (lib/evaluation-contract.ts). Both must give `expected` for every case.",
+ "_comment": "Shared by backend/tests/test_run_contract_parity.py (MatrixService.run_contract) and frontend/tests/run-contract-parity.spec.ts (lib/evaluation-contract.ts). Both must give `expected` for every case. expected: 1 = v1, 2 = v2 (scoring revision 2 or later), 0 = v2 scored with the superseded revision 1 (in no cohort until recalculated).",
  "cases": [
   {
    "name": "legacy test, v2 marker on the run is ignored",
@@ -10,14 +10,16 @@
    "run": {
     "document_evaluation": {
      "cer": 0.1,
-     "contract_version": 2
+     "contract_version": 2,
+     "contract_revision": 2
     },
     "fields": [
      {
       "confirmed_at": "2026-12-07T00:00:00Z",
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -33,7 +35,8 @@
    "run": {
     "document_evaluation": {
      "cer": 0.1,
-     "contract_version": 2
+     "contract_version": 2,
+     "contract_revision": 2
     },
     "fields": []
    },
@@ -62,7 +65,8 @@
    "run": {
     "document_evaluation": {
      "cer": 0.1,
-     "contract_version": 2
+     "contract_version": 2,
+     "contract_revision": 2
     },
     "fields": []
    },
@@ -81,7 +85,8 @@
       "confirmed_at": "2026-12-07T00:00:00Z",
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -103,7 +108,8 @@
       "confirmed_at": "2026-12-07T00:00:00Z",
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -129,7 +135,8 @@
       "confirmed_at": "2026-12-07T00:00:00Z",
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -155,7 +162,8 @@
       "confirmed_at": null,
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -171,7 +179,8 @@
    "run": {
     "document_evaluation": {
      "cer": 0.1,
-     "contract_version": 2
+     "contract_version": 2,
+     "contract_revision": 2
     },
     "fields": [
      {
@@ -222,14 +231,16 @@
    "run": {
     "document_evaluation": {
      "cer": 0.1,
-     "contract_version": 2
+     "contract_version": 2,
+     "contract_revision": 2
     },
     "fields": [
      {
       "confirmed_at": "2026-12-07T00:00:00Z",
       "evaluation": {
        "cer": 0.1,
-       "contract_version": 2
+       "contract_version": 2,
+       "contract_revision": 2
       }
      }
     ]
@@ -259,6 +270,172 @@
    "run": {
     "document_evaluation": {
      "contract_version": "2"
+    },
+    "fields": []
+   },
+   "expected": 1
+  },
+  {
+   "name": "whole document, v2 snapshot of scoring revision 1 (no revision key): superseded",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": []
+   },
+   "expected": 0
+  },
+  {
+   "name": "whole document, v2 snapshot with contract_revision 1: superseded",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2,
+     "contract_revision": 1
+    },
+    "fields": []
+   },
+   "expected": 0
+  },
+  {
+   "name": "whole document, v2 snapshot of a later revision counts as v2",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2,
+     "contract_revision": 3
+    },
+    "fields": []
+   },
+   "expected": 2
+  },
+  {
+   "name": "per field, one confirmed field of revision 1 among revision 2 fields: superseded",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2,
+       "contract_revision": 2
+      }
+     },
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 0
+  },
+  {
+   "name": "per field, revision 1 field and v1 field: superseded",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1
+      }
+     },
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 0
+  },
+  {
+   "name": "per field, revision 1 only on an unconfirmed field is ignored",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1
+      }
+     },
+     {
+      "confirmed_at": null,
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "per field, revision 1 document snapshot is ignored in per-field mode",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2,
+       "contract_revision": 2
+      }
+     }
+    ]
+   },
+   "expected": 2
+  },
+  {
+   "name": "legacy test, revision 1 marker on the run is ignored",
+   "test": {
+    "workflow": "legacy",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
     },
     "fields": []
    },

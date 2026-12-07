@@ -19,9 +19,8 @@ def compact_comparison(prediction, ground_truth):
                 gt_characters=len(reference), gt_words=len(tokenize_words(ground_truth)))
 
 
-def compare_field(prediction, ground_truth):
-    predicted, reference = character_text(prediction), character_text(ground_truth)
-    events = error_breakdown(prediction, ground_truth)
+def comparison_view(events, predicted, reference, metrics):
+    """Detailed comparison from an ordered edit script between ``reference`` and ``predicted``."""
     # Reconstruct matches/gaps from the existing ordered alignment, not another diff algorithm.
     spans, ref_cursor, pred_cursor = [], 0, 0
     for event in (e for e in events if e["error_level"] == "char"):
@@ -43,16 +42,24 @@ def compare_field(prediction, ground_truth):
     if pred_cursor < len(predicted):
         spans.append(dict(kind="equal", text=predicted[pred_cursor:]))
     return dict(
-        **calculate_metrics(prediction, ground_truth),
-        character_edits=sum(e["error_level"] == "char" for e in events),
-        word_edits=sum(e["error_level"] == "word" for e in events),
-        gt_characters=len(reference),
-        gt_words=len(tokenize_words(ground_truth)),
+        **metrics,
         normalized_ocr=predicted,
         normalized_ground_truth=reference,
         events=events,
         spans=spans,
     )
+
+
+def compare_field(prediction, ground_truth):
+    predicted, reference = character_text(prediction), character_text(ground_truth)
+    events = error_breakdown(prediction, ground_truth)
+    return comparison_view(events, predicted, reference, dict(
+        **calculate_metrics(prediction, ground_truth),
+        character_edits=sum(e["error_level"] == "char" for e in events),
+        word_edits=sum(e["error_level"] == "word" for e in events),
+        gt_characters=len(reference),
+        gt_words=len(tokenize_words(ground_truth)),
+    ))
 
 
 def field_summary(fields):

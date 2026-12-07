@@ -11,8 +11,8 @@ from app.core.batching import IMAGE_BATCH_SIZE
 from app.core.errors import AppError
 from app.db.models import GlobalField, Metric, OCRField, PipelineRun, now
 from app.schemas.contracts import GlobalEvaluation
-from app.services.evaluation_snapshot import document_snapshot, field_snapshot, run_alignment
-from app.services.field_service import compact_comparison, field_summary
+from app.services.evaluation_snapshot import document_snapshot, field_snapshot, run_alignment, score
+from app.services.field_service import field_summary
 from app.services.full_image_alignment import aligned_prediction, aligned_reference
 from app.services.global_order import (
     canonical_document_text,
@@ -280,9 +280,12 @@ class GlobalLayoutService:
                 reference = aligned_reference(case, run, case.ground_truth_raw)
                 # Metrics only: the texts stay recoverable from the run, the case GT and
                 # the confirmed alignment (see evaluation_snapshot).
+                aligned = run_alignment(case.full_image_alignment, run.id)
+                comparison, groups = score(aligned, prediction, reference,
+                                           sequence=(original_prediction, case.ground_truth_raw or ""))
                 run.document_evaluation = document_snapshot(
-                    compact_comparison(prediction, reference),
-                    aligned=run_alignment(case.full_image_alignment, run.id),
+                    comparison,
+                    aligned=aligned,
                     field_ids=[f.id for f in sorted(case.global_fields, key=lambda f: f.field_index)],
                     evaluated_at=stamp.isoformat(),
                 )
@@ -293,7 +296,8 @@ class GlobalLayoutService:
                     from app.services.line_evaluation import line_evaluations
                     run.document_evaluation = {
                         **run.document_evaluation,
-                        "line_evaluations": line_evaluations(prediction, reference),
+                        # v2: exactly the scored correspondence groups, in unit order.
+                        "line_evaluations": groups if groups is not None else line_evaluations(prediction, reference),
                     }
             case.document_gt_confirmed_at = stamp
         else:
@@ -321,9 +325,11 @@ class GlobalLayoutService:
                     prediction.ground_truth_raw = aligned_reference(case, run, field.ground_truth_raw)
                     prediction.ground_truth_normalized = normalize_text(prediction.ground_truth_raw)
                     prediction.confirmed_at = stamp
+                    aligned = run_alignment(case.full_image_alignment, run.id)
                     prediction.evaluation = field_snapshot(
-                        compact_comparison(aligned_prediction(case, run, prediction.ocr_text), prediction.ground_truth_raw),
-                        aligned=run_alignment(case.full_image_alignment, run.id),
+                        score(aligned, aligned_prediction(case, run, prediction.ocr_text), prediction.ground_truth_raw,
+                              sequence=(prediction.ocr_text or "", field.ground_truth_raw or ""))[0],
+                        aligned=aligned,
                         field_id=field.id,
                         evaluated_at=stamp.isoformat(),
                     )

@@ -33,6 +33,11 @@ export default function FullImageAlignmentV2({saved,run,refs,busy,onConfirm,onCl
  const fromStored=()=>storedV2?new Map<string,Decision>([...(storedV2.links??[]).flatMap(l=>l.box_ids.map(b=>[b,l.reference_ids] as [string,Decision])),...(storedV2.declared_extra??[]).map(b=>[b,'extra'] as [string,Decision])]):null;
  // null = no decision yet: the server applies only the geometry-certain links.
  const [decisions,setDecisions]=useState<Map<string,Decision>|null>(fromStored);
+ // The request made from the stored confirmation. If the server refuses it (the stored links name
+ // units that are no longer the prediction units, e.g. a correspondence saved before the complete
+ // OCR output rule), the editor starts again from the server's proposal and says so.
+ const [storedKey]=useState(()=>{const map=fromStored();return map?JSON.stringify(linksFrom(map,[...map.keys()])):null;});
+ const [stale,setStale]=useState(false);
  const [result,setResult]=useState<SpatialResultV2|null>(null),[busyLocal,setWorking]=useState(false),[error,setError]=useState('');
  const [dirty,setDirty]=useState(false),[active,setActive]=useState<string|null>(null);
  const order=useMemo(()=>result?.boxes.map(b=>b.id)??[],[result]);
@@ -43,9 +48,11 @@ export default function FullImageAlignmentV2({saved,run,refs,busy,onConfirm,onCl
  useEffect(()=>{let cancelled=false;
   compareSpatialV2(saved.id,{run_id:run.id,references:refs,links:request?.links??null,extra_box_ids:request?.extra??[],confirmed_gt:false})
    .then(value=>{if(!cancelled){setResult(value);setError('');}})
-   .catch(e=>{if(!cancelled)setError(e instanceof Error?e.message:'ตรวจการจับคู่ไม่สำเร็จ');})
+   .catch(e=>{if(cancelled)return;
+    if(storedKey!==null&&requestKey===storedKey){setStale(true);setDecisions(null);}
+    else setError(e instanceof Error?e.message:'ตรวจการจับคู่ไม่สำเร็จ');})
    .finally(()=>{if(!cancelled)setAnswered(requestKey);});
-  return()=>{cancelled=true;};},[saved.id,run.id,refs,request,requestKey]);
+  return()=>{cancelled=true;};},[saved.id,run.id,refs,request,requestKey,storedKey]);
  const working=busyLocal||answered!==requestKey;
  const disabled=busy||working;
  const lineNo=(id:string)=>refs.findIndex(r=>r.id===id)+1;
@@ -63,15 +70,17 @@ export default function FullImageAlignmentV2({saved,run,refs,busy,onConfirm,onCl
   setDecisions(next);setDirty(true);onDirty(true);
  }
  const decisionOf=(box:string)=>current().get(box);
- const pending=result?.pending??[],unresolved=result?.unresolved??[];
- const attention=new Set([...pending.flatMap(p=>p.box_ids),...unresolved]);
+ const pending=result?.pending??[],unresolved=result?.unresolved??[],unassigned=result?.unassigned??[];
+ const attention=new Set([...pending.flatMap(p=>p.box_ids),...unresolved,...unassigned]);
  const viewer={imageUrl:assetUrl(saved.document.image_url),width:saved.document.width,height:saved.document.height,roi:null,onRoiChange:()=>{},boxes:[],selectedBoxId:null,onSelectBox:()=>{},allowRoi:false,showRoiDelete:false,regionMode:false,onRegionModeChange:()=>{},reviewMode:true,hideToolbar:false,combinedNavigation:true}; // names start shown; the viewer's own toggle hides them (REQ-03)
  const boxLabel=(id:string)=>{const d=decisionOf(id);return d==='extra'?`DET ${boxNo(id)} · กรอบเกิน`:d?`DET ${boxNo(id)} → ${lines(d)}`:`DET ${boxNo(id)} · รอยืนยัน`;};
  return <section className="space-y-4" aria-label="จับคู่ตามสัญญาการประเมิน v2" data-testid="alignment-v2">
-  <p className="rounded border border-indigo-300 bg-indigo-50 p-3 text-sm">สัญญาการประเมิน v2 · ระบบเสนอการจับคู่จาก<strong>ตำแหน่งกรอบเท่านั้น</strong> คนต้องยืนยันทุกข้อเสนอ · ข้อความ OCR ไม่ใช้ตัดสินการจับคู่ · การคำนวณ CER/WER ใช้สูตรเดิมของ v1</p>
+  <p className="rounded border border-indigo-300 bg-indigo-50 p-3 text-sm">สัญญาการประเมิน v2 · ระบบเสนอการจับคู่จาก<strong>ตำแหน่งกรอบเท่านั้น</strong> คนต้องยืนยันทุกข้อเสนอ · ข้อความ OCR ไม่ใช้ตัดสินการจับคู่ · คะแนนเอกสาร = ผลรวมข้อผิดพลาดของทุกหน่วยที่จับคู่ ÷ จำนวนอักขระ (หรือคำ) ของ GT · บรรทัด GT ที่ไม่มีกรอบนับเป็นอ่านขาดหาย กรอบเกินนับเป็นอ่านเกิน ไม่หักล้างกันข้ามหน่วย</p>
+  {stale&&<p role="status" data-testid="v2-stored-stale" className="rounded border border-amber-400 bg-amber-50 p-3">การจับคู่ v2 ที่บันทึกไว้ใช้กับข้อความ OCR ทั้งหมดของ Pipeline นี้ไม่ได้ (ไม่ครอบคลุมทุกบรรทัด) จึงเริ่มจากข้อเสนอใหม่ — ตรวจและยืนยันอีกครั้ง</p>}
+  {result?.prediction_units==='ocr_lines'&&result.detector_boxes_incomplete&&<p role="status" data-testid="v2-units-ocr-lines" className="rounded border border-amber-400 bg-amber-50 p-3">กรอบ DET ของ Pipeline นี้ไม่ครอบคลุมข้อความ OCR ทั้งหมด จึงใช้<strong>บรรทัดข้อความ OCR ที่บันทึกไว้</strong>เป็นหน่วยจับคู่ (ไม่มีพิกัด) เพื่อไม่ให้ข้อความใดหลุดจากการคำนวณ</p>}
   {working&&<p role="status">กำลังตรวจการจับคู่…</p>}
   {result&&!result.geometry_available&&<p role="status" className="rounded border border-amber-400 bg-amber-50 p-3">ไม่มีพิกัดครบ ระบบเสนอการจับคู่ตามลำดับบรรทัด (ไม่ดูข้อความ) ต้องตรวจและยืนยันทุกคู่</p>}
-  {result&&<p role="status" data-testid="alignment-v2-summary">จับคู่แล้ว {result.links.length} หน่วย · รอยืนยัน {pending.length} · ยังตัดสินไม่ได้ {unresolved.length} · GT ขาด {result.missing} · กรอบเกิน {result.extra}{Object.keys(result.basis_counts).length>0&&<> · ที่มา: {Object.entries(result.basis_counts).map(([k,v])=>`${basisLabel[k as LinkBasis]??k} ${v}`).join(', ')}</>}</p>}
+  {result&&<p role="status" data-testid="alignment-v2-summary">จับคู่แล้ว {result.links.length} หน่วย · รอยืนยัน {pending.length} · ยังตัดสินไม่ได้ {unresolved.length}{unassigned.length>0&&<> · ยังไม่ได้จับคู่ {unassigned.length}</>} · GT ขาด {result.missing} · กรอบเกิน {result.extra}{Object.keys(result.basis_counts).length>0&&<> · ที่มา: {Object.entries(result.basis_counts).map(([k,v])=>`${basisLabel[k as LinkBasis]??k} ${v}`).join(', ')}</>}</p>}
   {result?.geometry_available&&<section className="min-w-0" aria-label="กรอบ DET ของ Pipeline"><h3>{pipelineLabel(run.pipeline_id,run.pipeline_name)} · ป้ายบนกรอบบอกบรรทัด GT ที่จับคู่ · กรอบสีแดงต้องยืนยัน</h3>
    <DocumentViewer {...viewer} selectedGlobalFieldId={active} onSelectGlobalField={id=>setActive(id)} onClearSelection={()=>setActive(null)} mismatchFieldIds={[...attention]} globalFieldColor="#6366f1"
     globalFields={result.boxes.flatMap((b,i)=>b.bbox?[{id:b.id,field_index:i+1,label:boxLabel(b.id),roi:{x1:b.bbox[0],y1:b.bbox[1],x2:b.bbox[2],y2:b.bbox[3]}}]:[])}/></section>}
@@ -108,7 +117,7 @@ export default function FullImageAlignmentV2({saved,run,refs,busy,onConfirm,onCl
    {dirty&&<button type="button" className="button secondary" disabled={busy} onClick={()=>{setDecisions(fromStored());setDirty(false);onDirty(false);}}>ยกเลิกการเปลี่ยนแปลง</button>}
    {stored&&<button type="button" className="button secondary" disabled={busy} onClick={async()=>{setWorking(true);try{await onClear();setDecisions(null);setDirty(false);onDirty(false);}catch(e){setError(e instanceof Error?e.message:'ล้างไม่สำเร็จ');}finally{setWorking(false);}}}>ล้างการยืนยัน</button>}
   </div>
-  {result&&!result.complete&&<p role="status" className="text-amber-800">ยืนยันได้เมื่อไม่มีข้อเสนอที่รอยืนยันและไม่มีกรอบที่ยังตัดสินไม่ได้</p>}
+  {result&&!result.complete&&<p role="status" className="text-amber-800">ยืนยันได้เมื่อไม่มีข้อเสนอที่รอยืนยัน ไม่มีกรอบที่ยังตัดสินไม่ได้ และทุกกรอบถูกจับคู่หรือระบุว่าเป็นกรอบเกินแล้ว</p>}
   {storedV2&&!dirty&&<p role="status">บันทึกการจับคู่ v2 แล้ว — กดยืนยันคำนวณ GT ตามปกติ</p>}
   {error&&<p role="alert" className="error-banner">{error}</p>}
  </section>;

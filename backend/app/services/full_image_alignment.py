@@ -5,7 +5,7 @@ from statistics import fmean
 
 from app.core.errors import AppError
 from app.db.models import now
-from app.services.spatial_comparison import compare_spatial, detection_boxes
+from app.services.spatial_comparison import compare_spatial, covers_output, detection_boxes
 
 
 def is_full_image(case):
@@ -93,12 +93,12 @@ def save_alignment_v2(case, data, _reference, source):
     """Evaluation Contract v2 confirmation. Every link is stored with its basis; nothing that is
     still only a proposal or unresolved can be saved; raw OCR text and GT stay as they are."""
     result = compare_spatial(case, data.model_copy(update={"confirmed_gt": False}))
-    if result["pending"] or result["unresolved"]:
+    if not result["complete"]:
         raise AppError("Confirm or change every proposed or unresolved correspondence before saving", 422)
     run = next(r for r in case.runs if str(r.id) == str(data.run_id))
-    if result["geometry_available"] and Counter("".join((run.final_text or "").split())) != Counter(
-            "".join("".join(b["text"].split()) for b in result["boxes"])):
-        raise AppError("DET text does not cover the complete OCR output; use the original comparison for this pipeline", 422)
+    # Whatever the geometry: the units must be the complete OCR output, never a part of it.
+    if not covers_output(run, result["boxes"]):
+        raise AppError("The correspondence does not cover the complete OCR output", 422)
     rows = result["rows"]
     confidence = {}
     for field in run.fields:
@@ -108,10 +108,12 @@ def save_alignment_v2(case, data, _reference, source):
                 confidence[f"{field.id}:{index}"] = value
     snapshot = dict(contract_version=2, references=[r.model_dump() for r in data.references], fixed_gt=True,
                     text_only=not result["geometry_available"], geometry_available=result["geometry_available"],
+                    prediction_units=result["prediction_units"],
                     links=result["links"], declared_extra=result["declared_extra"], basis_counts=result["basis_counts"],
                     units=[{k: row[k] for k in ("kind", "reference_ids", "box_ids", "basis")} for row in rows],
                     # Scored texts: one line per unit in GT order (merged GT lines joined by a space),
-                    # extra boxes appended. The document-level score collapses lines exactly as in v1.
+                    # extra boxes appended. Line i of both texts is unit i; every unit is scored on
+                    # its own and the counts are added (correspondence_scoring).
                     ground_truth_raw="\n".join(row["ground_truth"] for row in rows if row["kind"] != "extra"),
                     prediction="\n".join(row["prediction"] for row in rows),
                     source_ground_truth=source, confirmed_at=now().isoformat(),
@@ -131,6 +133,9 @@ def aligned_prediction(case, run, fallback):
         raise AppError("Confirm Pipeline Field IDs against the fixed GT again before calculating", 409)
     if alignment["source_ground_truth"] != (case.ground_truth_raw or "").replace("\r\n", "\n").replace("\r", "\n"):
         raise AppError("GT changed; confirm the full-image correspondence again or clear it before calculating", 409)
+    if alignment.get("contract_version") == 2 and not covers_output(run, [dict(text=alignment["prediction"])]):
+        # A v2 correspondence stored before the complete-output rule can leave OCR text out.
+        raise AppError("The stored correspondence does not cover the complete OCR output; confirm it again", 409)
     return alignment["prediction"]
 
 
@@ -187,7 +192,8 @@ def review_alignments(case, session):
         stored = (case.full_image_alignment or {}).get(str(run.id))
         if stored and stored.get("contract_version") == 2:
             valid = bool(stored.get("fixed_gt") and stored.get("references") == refs
-                         and stored.get("source_ground_truth") == "\n".join(r["text"] for r in refs))
+                         and stored.get("source_ground_truth") == "\n".join(r["text"] for r in refs)
+                         and covers_output(run, [dict(text=stored.get("prediction") or "")]))
             units = stored.get("units") or []
             checks.append(dict(run_id=str(run.id), pipeline_id=run.pipeline_id, ready=valid,
                                reason="v2_confirmed" if valid else "stale_alignment", contract_version=2, mismatch=0,

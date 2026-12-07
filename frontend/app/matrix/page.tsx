@@ -10,7 +10,7 @@ import {ByType} from "@/components/ComparisonDecision";
 import { ComparisonHero, PipelineRanking, DocumentTypeWinners, PipelineSideBySide } from "@/components/ComparisonDashboard";
 import { ComparisonSummary } from "@/components/ComparisonSummary";
 import { ContractCohortNotice } from "@/components/AnalyticsKpis";
-import { runContract } from "@/lib/evaluation-contract";
+import { contractLabel, runContract } from "@/lib/evaluation-contract";
 import type {Comparison} from "@/types/comparison";
 import { pipelineLabel, userError } from "@/lib/i18n/th";
 import type {
@@ -193,7 +193,7 @@ export default function MatrixPage() {
                                   ) : r.status === "error" ? (
                                     <span className="badge error">ประมวลผลไม่สำเร็จ</span>
                                   ) : otherContract(c, r) ? (
-                                    <span className="muted" data-testid="other-contract-result">ประเมินด้วย Evaluation Contract v{contract === 2 ? 1 : 2} · ไม่เทียบในมุมมองนี้</span>
+                                    <span className="muted" data-testid="other-contract-result">ประเมินด้วย Evaluation Contract {contractLabel(runContract(c, r))} · ไม่เทียบในมุมมองนี้</span>
                                   ) : (
                                     <>
                                       <strong>

@@ -14,7 +14,12 @@ Snapshots written before this contract (commits f0eab16..fd5e43c) carry their ow
 ``prediction`` / ``ground_truth_raw`` / ``line_confidences`` / ``source_ground_truth``
 copies. They are read as stored and are never rewritten.
 """
+from app.services.correspondence_scoring import SCORING_REVISION, alignment_pairs, grouped_compact
+from app.services.field_service import compact_comparison
 from app.services.global_order import canonical_document_text
+
+# Evaluation Contract of a stored evaluation, as used for analytics cohorts.
+SUPERSEDED = 0  # v2 scored with scoring revision 1: kept as stored, in no cohort until recalculated
 
 # Keys that must never be persisted in a new snapshot (copies of source text).
 TEXT_KEYS = frozenset({"prediction", "ground_truth_raw", "line_confidences", "source_ground_truth"})
@@ -31,19 +36,56 @@ def contract_version(alignment):
     return 2 if isinstance(alignment, dict) and alignment.get("contract_version") == 2 else 1
 
 
+def grouped(snapshot):
+    """True when the stored scores are sums over the confirmed correspondence groups (v2,
+    scoring revision 2). A v2 snapshot without the revision marker holds revision 1 scores."""
+    return bool(snapshot) and snapshot.get("contract_version") == 2 and snapshot.get("contract_revision", 1) >= SCORING_REVISION
+
+
 def snapshot_contract_version(snapshot):
-    return 2 if snapshot and snapshot.get("contract_version") == 2 else 1
+    """1 (no marker), 2 (v2, current scoring revision) or ``SUPERSEDED`` (v2, revision 1)."""
+    if not snapshot or snapshot.get("contract_version") != 2:
+        return 1
+    return 2 if grouped(snapshot) else SUPERSEDED
+
+
+def run_contract_version(versions):
+    """Contract of several stored evaluations of one run: a superseded one decides, then v2."""
+    versions = list(versions)
+    return SUPERSEDED if SUPERSEDED in versions else max([1] + versions)
+
+
+def score(aligned, prediction, reference, *, sequence):
+    """Metrics of one evaluation. v1 (and no correspondence): one comparison of the two texts.
+    v2: the sum over the confirmed correspondence groups, with the text-sequence comparison of
+    ``sequence`` (stored OCR order against the document GT, no correspondence) kept beside it as a
+    separately named metric. Returns (comparison, per-group comparisons or None)."""
+    if contract_version(aligned) != 2:
+        return compact_comparison(prediction, reference), None
+    comparison = grouped_compact(alignment_pairs(aligned))
+    groups = comparison.pop("groups")
+    comparison["sequence_metrics"] = compact_comparison(*sequence)
+    return comparison, groups
+
+
+def scored_pairs(snapshot, alignment):
+    """[(prediction, reference)] groups a grouped snapshot was scored from, else None."""
+    return alignment_pairs(alignment) if grouped(snapshot) and alignment is not None else None
+
+
+def _mark(snapshot, aligned):
+    if contract_version(aligned) == 2:
+        snapshot.update(contract_version=2, contract_revision=SCORING_REVISION, scoring="correspondence_groups")
+    return snapshot
 
 
 def document_snapshot(comparison, *, aligned, field_ids, evaluated_at):
     """Whole-document snapshot to persist: metrics plus the facts needed to re-derive text.
-    ``aligned`` is the confirmed alignment (or None). The ``contract_version`` key is written
+    ``aligned`` is the confirmed alignment (or None). The contract markers are written
     only for v2, so a v1 snapshot is byte-for-byte what v1 always wrote."""
     snapshot = {**comparison, "alignment_applied": bool(aligned), "mode": "whole_document",
                 "global_field_ids": field_ids, "evaluated_at": evaluated_at}
-    if contract_version(aligned) == 2:
-        snapshot["contract_version"] = 2
-    return snapshot
+    return _mark(snapshot, aligned)
 
 
 def field_snapshot(comparison, *, aligned, field_id, evaluated_at):
@@ -51,9 +93,7 @@ def field_snapshot(comparison, *, aligned, field_id, evaluated_at):
     snapshot = {**comparison, "mode": "per_field", "global_field_id": field_id, "evaluated_at": evaluated_at}
     if aligned:
         snapshot["alignment_applied"] = True
-    if contract_version(aligned) == 2:
-        snapshot["contract_version"] = 2
-    return snapshot
+    return _mark(snapshot, aligned)
 
 
 def document_texts(snapshot, alignment, fallback_prediction, fallback_reference):

@@ -15,15 +15,19 @@ from app.services.character_statistics import (
     RULES_VERSION,
     character_identity,
     character_statistics,
+    grouped_character_statistics,
 )
+from app.services.correspondence_scoring import joined_texts
 from app.services.evaluation_snapshot import (
     document_texts,
     field_prediction,
     field_uses_alignment,
+    run_contract_version,
+    scored_pairs,
     snapshot_contract_version,
 )
 from app.services.field_service import compact_comparison
-from app.services.metrics_service import normalize_text
+from app.services.metrics_service import character_text, normalize_text
 from app.services.thai_error_explanations import explain_event, explain_events
 
 
@@ -119,6 +123,32 @@ def attribute_source_fields(scope, globals_, predictions, ground_truth):
                     source = paired[1] if insertion else paired[0]
                     detail["line_number"] = source[1][:source[2]].count("\n") + 1
                 break
+
+
+def attribute_groups(scope, pairs, source):
+    """Evaluation Contract v2: show every error inside its own confirmed correspondence group.
+
+    Positions of a grouped evaluation are offsets in the joined group texts. Each detail gets the
+    complete texts of its group and the group number; ``source`` (id, field_index, roi) is the
+    Field the document belongs to."""
+    ranges, ref_offset, pred_offset = [], 0, 0
+    for prediction, reference in pairs:
+        normalized = character_text(reference), character_text(prediction)
+        ranges.append((ref_offset, pred_offset, *normalized, reference, prediction))
+        ref_offset, pred_offset = ref_offset + len(normalized[0]) + 1, pred_offset + len(normalized[1]) + 1
+    for detail in scope["details"]:
+        insertion = detail["error_type"] == "insertion"
+        anchor = detail["ocr_anchor" if insertion else "ground_truth_anchor"]
+        index = max((i for i, r in enumerate(ranges) if r[1 if insertion else 0] <= anchor), default=0)
+        ref_start, pred_start, reference, predicted, raw_reference, raw_prediction = ranges[index]
+        detail["correspondence_group"] = detail["line_number"] = index + 1
+        if source:
+            detail["source_field"] = dict(**{k: source[k] for k in ("id", "field_index", "roi")},
+                                          ground_truth=raw_reference, ocr_text=raw_prediction)
+        for side, text, start in (("ground_truth", reference, ref_start), ("ocr", predicted, pred_start)):
+            local = min(max(detail[side + "_anchor"] - start, 0), len(text))
+            detail[side + "_excerpt"] = text
+            detail[side + "_highlight"] = {"start": local, "length": int(detail[side + "_unit"] is not None)}
 
 
 def contextual_events(events, reference, predicted):
@@ -252,6 +282,7 @@ class EvaluationInsightsService:
                             snapshot, alignment, prediction, case["ground_truth_raw"])
                         if snapshot.get("alignment_applied"):
                             prediction = aligned_text
+                    pairs = scored_pairs(snapshot, alignment)
                 else:
                     prediction = run["final_text"] or ""
                     confirmed = (
@@ -259,6 +290,7 @@ class EvaluationInsightsService:
                     )
                     snapshot = None
                     reference = case["ground_truth_raw"]
+                    pairs = None
                 scopes.append(
                     self.scope(
                         prediction,
@@ -273,9 +305,12 @@ class EvaluationInsightsService:
                         character,
                         export,
                         legacy=case["workflow"] != "global",
+                        pairs=pairs,
                     )
                 )
-                if case["workflow"] == "global":
+                if pairs:
+                    attribute_groups(scopes[-1], pairs, globals_[0] if len(globals_) == 1 else None)
+                elif case["workflow"] == "global":
                     source_fields = [{**f, "ocr_text": field_prediction(f["evaluation"], alignment, f["ocr_text"])} for f in fields]
                     source_globals = [{**g, "ground_truth_raw": reference} for g in globals_] if snapshot and snapshot.get("alignment_applied") else globals_
                     attribute_source_fields(scopes[-1], source_globals, source_fields, reference)
@@ -304,7 +339,10 @@ class EvaluationInsightsService:
                         g["roi"] if g else case["roi"] or page_roi,
                         character,
                         export,
+                        pairs=scored_pairs(f["evaluation"], alignment),
                     )
+                    if scored_pairs(f["evaluation"], alignment):
+                        attribute_groups(scope, scored_pairs(f["evaluation"], alignment), g)
                     scope["confidence"] = f["confidence"]
                     scopes.append(scope)
                 present = {f["global_field_id"] for f in fields}
@@ -367,10 +405,12 @@ class EvaluationInsightsService:
                     else "not_evaluated",
                     evaluated_scopes=len(eligible),
                     total_scopes=len(scopes),
-                    # Evaluation Contract of the stored scores (absent marker = v1).
-                    contract_version=max([snapshot_contract_version(run["document_evaluation"])] + [
-                        snapshot_contract_version(f["evaluation"]) for f in predictions
-                        if f["pipeline_run_id"] == run["id"]]),
+                    # Evaluation Contract of the stored scores (absent marker = v1; 0 = v2 scored
+                    # with the superseded revision 1, to be recalculated).
+                    contract_version=run_contract_version(
+                        [snapshot_contract_version(run["document_evaluation"])] + [
+                            snapshot_contract_version(f["evaluation"]) for f in predictions
+                            if f["pipeline_run_id"] == run["id"] and f["evaluation"]]),
                     scopes=scopes,
                 )
             )
@@ -391,6 +431,7 @@ class EvaluationInsightsService:
         character,
         export,
         legacy=False,
+        pairs=None,
     ):
         scope = dict(
             field_id=field_id,
@@ -416,7 +457,8 @@ class EvaluationInsightsService:
             return scope
         scope["display_ground_truth"] = gt or ""
         scope["display_ocr_text"] = prediction or ""
-        stats = character_statistics(prediction, gt or "")
+        # ``pairs``: the correspondence groups of a grouped (v2) evaluation, aligned one by one.
+        stats = grouped_character_statistics(pairs) if pairs else character_statistics(prediction, gt or "")
         metrics = snapshot or compact_comparison(prediction, gt or "")
         if any(metrics.get(k) != stats[k] for k in ("character_edits", "gt_characters")):
             scope["state"] = "alignment_unavailable"
@@ -426,7 +468,7 @@ class EvaluationInsightsService:
         }
         scope["statistics"] = {k: v for k, v in stats.items() if k != "events"}
         scope["explanations"] = explain_events(stats["events"])
-        reference, predicted = normalize_text(gt or ""), normalize_text(prediction)
+        reference, predicted = joined_texts(pairs) if pairs else (normalize_text(gt or ""), normalize_text(prediction))
         filtered = [
             e
             for e in contextual_events(stats["events"], reference, predicted)

@@ -12,6 +12,14 @@ from app.core.errors import AppError
 from app.services.evaluation_insights_service import EvaluationInsightsService
 from app.services.thai_error_explanations import STATE_LABELS
 
+# 0 = Evaluation Contract v2 scored with the superseded scoring revision 1 (one edit distance over
+# the joined text). It is exported as stored and labelled, never shown as a current v2 score.
+CONTRACT_LABELS = {0: "v2 สูตรเดิม (revision 1) — ต้องคำนวณใหม่", 1: "v1", 2: "v2"}
+
+
+def contract_label(version):
+    return CONTRACT_LABELS.get(version, f"v{version}")
+
 
 class ExcelEvaluationService:
     def __init__(self, session):
@@ -90,8 +98,11 @@ class ExcelEvaluationService:
         # Evaluation Contract goes in the next cell of the rules row so no existing row moves.
         versions = report.get("contract_versions") or [1]
         row(["กติกาการประเมิน", report["rules_version"],
-             "Evaluation Contract " + " และ ".join(f"v{v}" for v in versions)
+             "Evaluation Contract " + " และ ".join(contract_label(v) for v in versions)
              + (" — ผลต่างสัญญากัน ห้ามนำมาเฉลี่ยรวม" if len(versions) > 1 else "")])
+        if 2 in versions:
+            row(["Evaluation Contract v2", "คะแนนรวม = ผลรวมข้อผิดพลาดของทุกกลุ่ม correspondence ÷ จำนวนอักขระ (หรือคำ) "
+                 "ของ Ground Truth; บรรทัดที่ขาดนับเป็นอ่านขาดหาย ข้อความเกินนับเป็นอ่านเกิน ไม่หักล้างกันข้ามกลุ่ม"])
         row(["หมายเหตุ", "CER = ข้อผิดพลาดระดับอักขระ; WER = ข้อผิดพลาดระดับคำ; นับเฉพาะส่วนที่ประเมินสำเร็จ"])
         section("ข้อความจริงและผล OCR ตาม Field / เอกสาร")
         detail_header = row(
@@ -207,7 +218,7 @@ class ExcelEvaluationService:
                     metrics["exact_match"],
                     run["confidence"],
                     run["status"],
-                    f"v{run.get('contract_version', 1)}",
+                    contract_label(run.get("contract_version", 1)),
                 ]
             )
             for column in (2, 3, 12):

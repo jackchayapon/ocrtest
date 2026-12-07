@@ -1,5 +1,6 @@
 """Read-only geometric comparison. Never reorder persisted OCR or overwrite GT."""
 import math
+from collections import Counter
 
 from app.core.errors import AppError
 from app.services.field_service import compact_comparison
@@ -26,6 +27,31 @@ def text_lines(run):
             for index, text in enumerate(lines) if text.strip()]
 
 
+def covers_output(run, units):
+    """True when ``units`` carry the complete stored OCR output of the run (whitespace aside)."""
+    return Counter("".join((run.final_text or "").split())) == Counter(
+        "".join("".join((unit["text"] or "").split()) for unit in units))
+
+
+def prediction_units(run, boxes):
+    """The OCR output that Evaluation Contract v2 puts into correspondence, and where it is from.
+
+    Every character of the stored OCR output has to be in exactly one unit. The detector boxes are
+    the units when their text is the complete output. Otherwise (a recognized line without a box, a
+    box with unusable coordinates, no boxes at all) the units are the stored OCR lines, without
+    geometry: text outside the boxes cannot be attached to a box without inventing a boundary, and
+    scoring the boxes alone would drop it.
+    """
+    if boxes and covers_output(run, boxes):
+        return boxes, "detector_boxes"
+    return text_lines(run), "ocr_lines"
+
+
+def check_limits(units):
+    if len(units) > 128 or sum(len(unit["text"]) for unit in units) > 32768:
+        raise AppError("Spatial comparison exceeds document limits", 422)
+
+
 def overlap(a, b):
     intersection = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
     small = min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1]))
@@ -43,10 +69,11 @@ def compare_spatial(case, data):
     if any(r.roi and (r.roi.x2 > width or r.roi.y2 > height) for r in refs):
         raise AppError("Reference box exceeds image bounds", 422)
     boxes = detection_boxes(run)
-    if len(boxes) > 128 or sum(len(b["text"]) for b in boxes) > 32768:
-        raise AppError("Spatial comparison exceeds document limits", 422)
+    check_limits(boxes)
     if data.contract_version == 2:
-        return compare_v2(run, refs, boxes or text_lines(run), data)
+        units, source = prediction_units(run, boxes)
+        check_limits(units)  # the stored OCR lines are bounded exactly like detector boxes
+        return compare_v2(run, refs, units, data, source=source, detector_boxes=len(boxes))
     ref_ids, box_ids = {r.id for r in refs}, {b["id"] for b in boxes}
     if any(o.box_id not in box_ids or o.reference_id is not None and o.reference_id not in ref_ids for o in data.overrides):
         raise AppError("Unknown box or reference in override", 422)
@@ -118,26 +145,49 @@ def v2_links(refs, boxes, data):
     return references, links, proposed
 
 
-def compare_v2(run, refs, boxes, data):
-    """Evaluation Contract v2 preview: proposals, the links that would be scored and the units."""
+def compare_v2(run, refs, boxes, data, *, source="detector_boxes", detector_boxes=0):
+    """Evaluation Contract v2 preview: proposals, the links that would be scored and the units.
+
+    ``boxes`` are the prediction units (``prediction_units``). Every unit ends in exactly one
+    state: linked, declared extra by a person, extra by geometry (no GT line near it), or still open.
+    Open units are reported by cause and block confirmation:
+
+    * ``pending``    a proposal that nobody has accepted or rejected
+    * ``ambiguous``  geometry cannot choose between GT lines
+    * ``unassigned`` no link, no declaration and no proposal (e.g. a list of links that leaves a
+                     geometry-certain box out); it is never scored as an extra box silently
+    """
     from app.services import alignment_v2
+    from app.services.correspondence_scoring import SCORING_REVISION, grouped_compact
     references, links, proposed = v2_links(refs, boxes, data)
     decided = {b for link in links for b in link["box_ids"]} | set(data.extra_box_ids)
     pending = [p for p in proposed["proposals"] if not set(p["box_ids"]) & decided]
     units = alignment_v2.evaluation_units(links, references, boxes)
     unresolved = [b for b in proposed["unresolved"] if b not in decided]
-    complete = not pending and not unresolved
+    ambiguous = [b for b in proposed["ambiguous"] if b not in decided]
+    proposed_for = {b for p in pending for b in p["box_ids"]}
+    unassigned = [b["id"] for b in boxes if b["id"] not in decided and b["id"] not in proposed_for
+                  and b["id"] not in ambiguous and b["id"] not in proposed["extra"]]
+    complete = not pending and not unresolved and not unassigned
+    scored = data.confirmed_gt and complete
     rows = [dict(**unit, ground_truth=reference, prediction=prediction,
-                 metrics=compact_comparison(prediction, reference) if data.confirmed_gt and complete else None)
+                 metrics=compact_comparison(prediction, reference) if scored else None)
             for prediction, reference, unit in units]
-    reference_doc = "\n".join(r.text for r in refs)
-    prediction_doc = "\n".join(prediction for prediction, _, _ in units)
-    return dict(run_id=str(run.id), contract_version=alignment_v2.CONTRACT_VERSION,
+    document_metrics = sequence_metrics = None
+    if scored:
+        document_metrics = grouped_compact([(prediction, reference) for prediction, reference, _ in units])
+        document_metrics.pop("groups")
+        sequence_metrics = compact_comparison(run.final_text or "", "\n".join(r.text for r in refs))
+    return dict(run_id=str(run.id), contract_version=alignment_v2.CONTRACT_VERSION, contract_revision=SCORING_REVISION,
                 geometry_available=proposed["geometry_available"], boxes=boxes, links=links,
-                proposals=proposed["proposals"], pending=pending, unresolved=unresolved, rows=rows,
+                prediction_units=source, detector_boxes_incomplete=source == "ocr_lines" and detector_boxes > 0,
+                proposals=proposed["proposals"], pending=pending, unresolved=unresolved,
+                ambiguous=ambiguous, unassigned=unassigned, rows=rows,
                 declared_extra=list(data.extra_box_ids),
                 basis_counts=alignment_v2.basis_counts(links), complete=complete,
                 missing=sum(u["kind"] == "missing" for _, _, u in units),
                 extra=sum(u["kind"] == "extra" for _, _, u in units),
-                document_metrics=compact_comparison(prediction_doc, reference_doc) if data.confirmed_gt and complete else None,
+                # Official v2 score: sum over the units. The text-sequence comparison (stored OCR
+                # order against the document GT, no correspondence) is a separate, named metric.
+                document_metrics=document_metrics, sequence_metrics=sequence_metrics,
                 gt_confirmed=data.confirmed_gt, overlap_threshold=alignment_v2.OVERLAP_THRESHOLD)
