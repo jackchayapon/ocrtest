@@ -1,4 +1,4 @@
-import { openLegacyWorkspace } from "./legacy-workspace";
+import { openLegacyWorkspace, uploadedDocumentReady } from "./legacy-workspace";
 import {runAllConfigured,waitForJobResults} from "./job-results";
 import { t } from "../lib/i18n/th";
 import { expect, test } from "@playwright/test";
@@ -43,9 +43,9 @@ for (const imageFile of [
     await expect(
       viewer.getByText(t("Loading document…"), { exact: true }),
     ).toBeHidden();
-    // "Loading…" is also absent before the viewer starts loading. The canvas only accepts
-    // pointer input once the page image is decoded, which the viewer reports here.
-    await expect(viewer).toHaveAttribute("aria-busy", "false");
+    // The checks above also hold for the record the workspace was opened with. The canvas
+    // only accepts pointer input once the uploaded page image is decoded.
+    await uploadedDocumentReady(page);
     await page
       .getByRole("button", { name: t("Draw test region"), exact: true })
       .click();
