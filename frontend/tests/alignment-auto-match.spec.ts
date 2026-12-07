@@ -129,6 +129,15 @@ test("a box that covers two GT Fields is not guessed: the rest is paired and the
   expect(inspections.at(-1)!.overrides).toEqual(paired);
   await expect(dialog.getByTestId("alignment-unresolved")).toHaveText("มี 1 กรอบที่ทับ GT มากกว่าหนึ่ง Field — เลือก Field ให้กรอบนั้นในรายการด้านบนก่อนยืนยัน");
   await expect(dialog.getByText("รอเลือก Field", { exact: true })).toHaveCount(1);
+  // Undecided is not unpaired, and neither carries a Field number of its own (S5-F6, S5-F8).
+  await expect(dialog.getByLabel("Pipeline Field แรก").locator(`option[value="${fid}:1"]`)).toHaveText("รอเลือก Field · กรอบ DET 2");
+  await dialog.getByLabel("Pipeline Field แรก").selectOption(`${fid}:1`);
+  await expect(dialog.getByRole("region", { name: "กรอบ Pipeline คงที่" })).toContainText("รอเลือก Field · DET 2 · ");
+  await dialog.getByLabel("Pipeline Field แรก").selectOption(`${fid}:3`);
+  await expect(dialog.getByRole("region", { name: "กรอบ Pipeline คงที่" })).toContainText("ไม่จับคู่ · DET 4 · ");
+  await dialog.getByLabel("Pipeline Field แรก").selectOption(`${fid}:0`);
+  await expect(dialog.getByRole("region", { name: "กรอบ Pipeline คงที่" })).toContainText("Field 04 · ");
+  await dialog.getByLabel("Pipeline Field แรก").selectOption("");
   await expect(confirm).toBeDisabled();
   await expect(choice).toHaveValue("");
   await expect(choice.locator("option")).toHaveText(["ยังไม่ได้เลือก", "Field 02", "Field 03", "ไม่จับคู่ (นับเป็นกรอบเกิน)"]);

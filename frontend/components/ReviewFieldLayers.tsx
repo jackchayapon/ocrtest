@@ -5,7 +5,8 @@ import {Group,Layer,Rect} from 'react-konva';
 import type {ROI} from '@/types';
 import FieldLabel from './FieldLabel';
 
-type Field={id:string;field_index:number;roi:ROI;placeholder?:boolean};
+// label: optional caption for a field that is not a numbered Field (for example an unpaired box).
+type Field={id:string;field_index:number;roi:ROI;placeholder?:boolean;label?:string};
 type Props={fields:Field[];x:number;y:number;scale:number;selected?:string|null;showFields:boolean;showLabels:boolean;interactive:boolean;color?:string;missing:string[];errors:string[];mismatches:string[];onSelect?:(id:string)=>void};
 type Drawing=Field&{color:string;error:boolean;label:string};
 
@@ -44,7 +45,7 @@ export default function ReviewFieldLayers(props:Props){
  const signature=JSON.stringify(props.fields.map(field=>({...field,
   color:field.placeholder?'#ca8a04':props.mismatches.includes(field.id)||props.missing.includes(field.id)?'#dc2626':props.errors.includes(field.id)?'#b45309':props.color??'#2563eb',
   error:props.errors.includes(field.id),
-  label:`Field ${String(field.field_index).padStart(2,'0')}${props.missing.includes(field.id)?' · ไม่มี GT':''}${props.errors.includes(field.id)?' · OCR error':''}`,
+  label:`${field.label??`Field ${String(field.field_index).padStart(2,'0')}`}${props.missing.includes(field.id)?' · ไม่มี GT':''}${props.errors.includes(field.id)?' · OCR error':''}`,
  })));
  const fields=useMemo(()=>JSON.parse(signature) as Drawing[],[signature]);
  const selected=fields.find(field=>field.id===props.selected&&!field.placeholder);

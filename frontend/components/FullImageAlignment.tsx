@@ -92,7 +92,11 @@ function Editor({saved,run,text,seed,busy,onConfirm,onClear,onDirty}:Props&{run:
  const mismatches=new Set(refs.some(r=>r.roi)?result?.matches.filter(m=>!m.reference_id||!m.candidates.some(c=>c.reference_id===m.reference_id)).map(m=>m.id):[]);
  const wrongPair=result?.matches.some(m=>m.reference_id&&!m.candidates.some(c=>c.reference_id===m.reference_id));
  const fieldNumber=(id:string)=>{const ref=assignments.find(o=>o.box_id===id)?.reference_id;const index=refs.findIndex(r=>r.id===ref);return index<0?null:index+1;};
- const boxLabel=(id:string,i:number)=>`${fieldNumber(id)==null?'ไม่จับคู่':`Field ${String(fieldNumber(id)).padStart(2,'0')}`} · กรอบ DET ${i+1}`;
+ // A box without a Field is either undecided (it overlaps several GT Fields and waits for the user)
+ // or unpaired (counted as extra). Neither carries a Field number, so it cannot be read as a real Field.
+ const undecided=(id:string)=>!!result&&!textOnly&&!assignments.some(o=>o.box_id===id);
+ const boxLabel=(id:string,i:number)=>`${fieldNumber(id)==null?(undecided(id)?'รอเลือก Field':'ไม่จับคู่'):`Field ${String(fieldNumber(id)).padStart(2,'0')}`} · กรอบ DET ${i+1}`;
+ const canvasLabel=(id:string,i:number)=>fieldNumber(id)==null?`${undecided(id)?'รอเลือก Field':'ไม่จับคู่'} · DET ${i+1}`:undefined;
  const badRefs=new Set(result?.rows.filter(r=>r.status==='missing'||r.status==='ambiguous'||result.matches.some(m=>m.reference_id===r.id&&mismatches.has(m.id))).map(r=>r.id));
  const viewer={imageUrl:assetUrl(saved.document.image_url),width:saved.document.width,height:saved.document.height,roi:null,onRoiChange:()=>{},boxes:[],selectedBoxId:null,onSelectBox:()=>{},allowRoi:false,showRoiDelete:false,regionMode:false,onRegionModeChange:()=>{},reviewMode:true,hideToolbar:true,combinedNavigation:true,sharedView,onSharedViewChange:setSharedView,fieldLabelsVisible:showLabels};
  return <>
@@ -120,7 +124,7 @@ function Editor({saved,run,text,seed,busy,onConfirm,onClear,onDirty}:Props&{run:
     globalFields={refs.flatMap((r,i)=>r.roi?[{id:r.id,roi:r.roi,field_index:i+1}]:[])} globalFieldColor="#ca8a04" mismatchFieldIds={[...badRefs]}
     /></section>
    <section className="min-w-0" aria-label="กรอบ Pipeline คงที่"><h3>{pipelineLabel(run.pipeline_id,run.pipeline_name)}</h3><DocumentViewer {...viewer}
-    globalFields={[...boxes.map((b,i)=>({id:b.id,field_index:fieldNumber(b.id)??i+1,roi:{x1:b.bbox[0],y1:b.bbox[1],x2:b.bbox[2],y2:b.bbox[3]}})),...placeholders.flatMap(r=>r.roi?[{id:`placeholder:${r.id}`,field_index:refs.indexOf(r)+1,roi:r.roi,placeholder:true}]:[])]}
+    globalFields={[...boxes.map((b,i)=>({id:b.id,field_index:fieldNumber(b.id)??i+1,label:canvasLabel(b.id,i),roi:{x1:b.bbox[0],y1:b.bbox[1],x2:b.bbox[2],y2:b.bbox[3]}})),...placeholders.flatMap(r=>r.roi?[{id:`placeholder:${r.id}`,field_index:refs.indexOf(r)+1,roi:r.roi,placeholder:true}]:[])]}
     selectedGlobalFieldId={active} onClearSelection={()=>{setActive(null);setOther('');}} onSelectGlobalField={id=>{if(!disabled&&boxes.some(b=>b.id===id)){setActive(id);setOther('');}}} mismatchFieldIds={[...mismatches]} globalFieldColor="#6366f1"/></section>
   <fieldset disabled={disabled} className="min-w-0 space-y-3 rounded-lg border bg-slate-50 p-4">
    <legend className="px-2 font-semibold">สลับ Field ID · {pipelineLabel(run.pipeline_id,run.pipeline_name)}</legend>

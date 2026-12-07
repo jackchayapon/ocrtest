@@ -35,7 +35,8 @@ export interface DocumentViewerProps {
   reviewMode?: boolean;
   globalFieldColor?: string;
   compactReference?: boolean;
-  globalFields?: {id: string; field_index: number; roi: ROI; placeholder?: boolean}[];
+  // label replaces the default "Field NN" caption, e.g. for a detector box that has no Field.
+  globalFields?: {id: string; field_index: number; roi: ROI; placeholder?: boolean; label?: string}[];
   missingGTFieldIds?: string[];
   errorFieldIds?: string[];
   mismatchFieldIds?: string[];
@@ -643,7 +644,7 @@ export default function DocumentViewer({
                 {!reviewMode&&globalFields?.filter(f=>f.id!==selectedGlobalFieldId).map(field => (
                   <Group key={field.id} name="global-layout-field" onClick={() => onSelectGlobalField?.(field.id)} onTap={() => onSelectGlobalField?.(field.id)} listening={!regionMode && !panMode}>
                     <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "#7c3aed" : "#2563eb") : undefined} strokeWidth={selectedGlobalFieldIds.includes(field.id)?2:1.25} strokeScaleEnabled={false} fill={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "rgba(124,58,237,0.18)" : "rgba(37,99,235,0.04)") : "rgba(0,0,0,0)"} />
-                    {showAllFields && showFieldLabels && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={`Field ${String(field.field_index).padStart(2,"0")}`} color="#1d4ed8" />}
+                    {showAllFields && showFieldLabels && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={field.label ?? `Field ${String(field.field_index).padStart(2,"0")}`} color="#1d4ed8" />}
                   </Group>
                 ))}
                 {!!suggestions.length && onSelectSuggestion && (
@@ -666,7 +667,7 @@ export default function DocumentViewer({
                     }
                     drawing={Boolean(draftRoi)}
                     showLabel={showFieldLabels}
-                    label={globalFields ? (draftRoi ? "New Field" : `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)?.field_index ?? "").padStart(2,"0")}`) : draftRoi || roiSource === "manual" ? "Manual ROI" : roiSource === "auto" ? "Auto ROI" : undefined}
+                    label={globalFields ? (draftRoi ? "New Field" : globalFields.find(f=>f.id===selectedGlobalFieldId)?.label ?? `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)?.field_index ?? "").padStart(2,"0")}`) : draftRoi || roiSource === "manual" ? "Manual ROI" : roiSource === "auto" ? "Auto ROI" : undefined}
                     onClick={() => {
                       if (selectedGlobalFieldId) onSelectGlobalField?.(selectedGlobalFieldId);
                       // A click can select an overlapping suggestion; dragging still edits the active ROI.
@@ -715,7 +716,7 @@ export default function DocumentViewer({
       </div>
 
       <div className="grid min-h-10 shrink-0 gap-1 border-t border-slate-200 bg-white px-3 py-2 text-[10px] text-slate-400">
-        {reviewMode&&<span className="h-12 w-full overflow-y-auto text-xs text-slate-500">{globalFields?.find(f=>f.id===selectedGlobalFieldId)?`Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)!.field_index).padStart(2,"0")} · `:""}{combinedNavigation?`ลากพื้นที่ว่างเพื่อเลื่อน${onSharedViewChange?'ทั้งสองภาพ':'เอกสาร'} · คลิกกรอบเพื่อเลือก Field`:'ลากด้วยเครื่องมือมือเพื่อเลื่อน'} · Ctrl + ล้อเมาส์เพื่อซูม · ปุ่มลูกศรเลื่อนภาพ · 0 พอดีหน้าจอ</span>}
+        {reviewMode&&<span className="h-12 w-full overflow-y-auto text-xs text-slate-500">{globalFields?.find(f=>f.id===selectedGlobalFieldId)?`${globalFields.find(f=>f.id===selectedGlobalFieldId)!.label ?? `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)!.field_index).padStart(2,"0")}`} · `:""}{combinedNavigation?`ลากพื้นที่ว่างเพื่อเลื่อน${onSharedViewChange?'ทั้งสองภาพ':'เอกสาร'} · คลิกกรอบเพื่อเลือก Field`:'ลากด้วยเครื่องมือมือเพื่อเลื่อน'} · Ctrl + ล้อเมาส์เพื่อซูม · ปุ่มลูกศรเลื่อนภาพ · 0 พอดีหน้าจอ</span>}
         <span className="min-w-0 overflow-x-auto whitespace-nowrap font-mono">
           {width.toLocaleString()} × {height.toLocaleString()} px
           <span ref={pointerReadout} className="ml-3 inline-block w-[20ch] tabular-nums">x — · y —</span>
