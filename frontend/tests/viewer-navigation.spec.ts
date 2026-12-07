@@ -169,6 +169,37 @@ test.describe("touch", () => {
       await expect.poll(async () => (await roi())[0]).toBeGreaterThan(5); // the drag moved the box
     }
   });
+  // Review finding: Konva arms a drag on touchstart ("ready") and starts it only after the finger
+  // has moved 3 px, and it arms a new drag for a second finger that lands on the box. Neither may
+  // move or save the box during a pinch.
+  for (const path of ["both fingers land on the box before the first one moves", "a second finger lands on a box already being dragged"] as const)
+    test(`pinch on the selected Field saves nothing: ${path}`, async ({ page }) => {
+      const { viewer, canvas } = await openLayout(page);
+      const roi = async () => (await viewer.getByText(/^พื้นที่ที่เลือก \(ROI\) \(/).textContent())!.match(/\d+/g)!.slice(0, 4).map(Number);
+      const f1 = await toScreen(viewer, canvas, 35, 20);
+      await page.touchscreen.tap(f1.x, f1.y);
+      await expect.poll(roi).toEqual([5, 5, 65, 35]);
+      const before = await settled(page, viewer);
+      const cdp = await page.context().newCDPSession(page);
+      const send = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p, i) => ({ ...p, id: i + 1 })) });
+      let a: { x: number; y: number }, b: { x: number; y: number };
+      if (path === "both fingers land on the box before the first one moves") {
+        a = await toScreen(viewer, canvas, 15, 20); b = await toScreen(viewer, canvas, 55, 20);
+        await send("touchStart", [a]);
+        await send("touchStart", [a, b]); // finger 1 has not moved: its drag is only armed
+      } else {
+        await send("touchStart", [f1]);
+        for (let i = 1; i <= 4; i++) await send("touchMove", [{ x: f1.x + 8 * i, y: f1.y + 6 * i }]);
+        a = { x: f1.x + 32, y: f1.y + 24 }; b = { x: a.x + 12, y: a.y }; // finger 2 lands on the moved box
+        await send("touchStart", [a, b]);
+      }
+      for (let i = 1; i <= 8; i++) await send("touchMove", [{ x: a.x - 6 * i, y: a.y }, { x: b.x + 6 * i, y: b.y + 2 * i }]);
+      await send("touchEnd", []);
+      await frame(page);
+      await expect.poll(roi).toEqual([5, 5, 65, 35]);
+      expect((await readView(viewer)).scale).toBeGreaterThan(before.scale * 1.3); // the pinch zoomed
+    });
   test("two-finger pinch zooms around the fingers' midpoint", async ({ page }) => {
     const { viewer, canvas } = await openLayout(page);
     const box = (await canvas.boundingBox())!, before = await readView(viewer);

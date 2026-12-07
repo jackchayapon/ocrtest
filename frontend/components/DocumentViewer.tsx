@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n/th";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Group, Image as KonvaImage, Layer, Rect, Stage } from "react-konva";
 import Konva from "konva";
+import { DD } from "konva/lib/DragAndDrop";
 import {
   Crop,
   Hand,
@@ -310,9 +311,18 @@ export default function DocumentViewer({
       const pair = touchPair(evt);
       if (!pair || !image) return;
       evt.preventDefault();
+      // Konva must not see the second finger: on a box it would arm another drag.
+      evt.stopPropagation();
       // A box being dragged or resized by the first finger goes back to its saved ROI: the
       // cancelled edit is not persisted (TestRegionLayer reads EDIT_CANCELLED on drag/transform end).
-      stageRef.current?.find(".test-region").forEach((node) => { if (node.isDragging()) { node.setAttr(EDIT_CANCELLED, true); node.stopDrag(); } });
+      // A drag that is only armed (finger down, not moved 3 px yet) is dropped, otherwise the
+      // pinch's first movement would start it and move the box.
+      const stage = stageRef.current;
+      DD._dragElements.forEach((elem, key) => {
+        if (elem.node.getStage() !== stage) return;
+        if (elem.dragStatus === "dragging") { elem.node.setAttr(EDIT_CANCELLED, true); elem.node.stopDrag(); }
+        else if (elem.dragStatus === "ready") DD._dragElements.delete(key);
+      });
       stageRef.current?.find("Transformer").forEach((node) => {
         const transformer = node as Konva.Transformer;
         if (transformer.isTransforming()) { transformer.nodes().forEach((n) => n.setAttr(EDIT_CANCELLED, true)); transformer.stopTransform(); }
@@ -324,6 +334,8 @@ export default function DocumentViewer({
       const pinch = pinchRef.current, pair = touchPair(evt);
       if (!pinch || !pair) return;
       evt.preventDefault();
+      // The pinch owns both fingers: no Konva drag or Stage handler moves anything meanwhile.
+      evt.stopPropagation();
       const scale = clamp(pinch.view.scale * Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) / pinch.distance, MIN_ZOOM, MAX_ZOOM);
       const mid = { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 };
       // The document point under the starting midpoint follows the fingers' midpoint.
