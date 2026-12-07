@@ -23,6 +23,7 @@ for label in labels:
     top_phase = max(phases, key=lambda n: phases[n].get("max_current") or 0) if phases else None
     rows.append({
         "label": label, "image": s.get("image_id", "")[7:19], "topup": s.get("topup_target"),
+        "state": s.get("measured_state", "not recorded"),
         "peak": after.get("memory.peak"), "headroom_pct": gate.get("headroom_pct_of_limit"),
         "to_target": 409_600_000 - after["memory.peak"] if after.get("memory.peak") else None,
         "startup_current": start.get("memory.current"), "startup_file": start.get("memory.stat", {}).get("file"),
@@ -47,7 +48,7 @@ for label in labels:
     })
 
 for r in rows:
-    print(f"{r['label']:10s} img={r['image']} topup={r['topup']} peak={r['peak']:,} headroom={r['headroom_pct']}% to_target={r['to_target']:,} "
+    print(f"{r['label']:10s} img={r['image']} topup={r['topup']} state={r['state']} peak={r['peak']:,} headroom={r['headroom_pct']}% to_target={r['to_target']:,} "
           f"top={r['top_phase']} anon={r['max_anon']:,} file={r['max_file']:,} kern={r['max_kernel']:,} rss={r['max_rss']:,} "
           f"lag={r['lag']} oom={r['oom']}/{r['oom_kill']} max_ev={r['max_events']} fail={r['failures']} cpu={r['cpu_s']}s thr={r['throttled']} sql={r['sql']} "
           f"job={r['job'].get('status')}/{r['job'].get('elapsed_s')}s attempts={r['job'].get('attempt_count')} err={r['error']}")

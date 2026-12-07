@@ -162,6 +162,13 @@ try:
             steps.append(missing // 1_048_576)
             time.sleep(2)
         summary["topup_steps_mib"] = steps
+    # Which state the run really measured. The top-up protocol assumes the image's pages are
+    # charged elsewhere (a warm host). On a host that has not cached the image they are
+    # charged to this container at start, the top-up finds nothing to add, and the run is a
+    # cold start whatever was requested. Recorded, never used to relax a gate.
+    started_file = summary["startup"]["memory.stat"].get("file", 0)
+    summary["measured_state"] = ("gate-equivalent" if summary.get("topup_steps_mib")
+                                 else "cold" if args.cold or started_file >= 100_000_000 else "natural")
     summary["before_workload"] = snapshot(backend)
 
     driver_cmd = [*base, "compose", "-p", project, "-f", str(HERE / "compose.yml"), "--profile", "driver",
@@ -281,7 +288,7 @@ summary["gate_failures"] = [reason for reason, broken in (
 ) if broken]
 summary["finished"] = time.time()
 (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-brief = {k: summary.get(k) for k in ("label", "image_id", "gate", "gate_failures", "orchestrator_error", "cleanup", "driver_exit")}
+brief = {k: summary.get(k) for k in ("label", "image_id", "measured_state", "gate", "gate_failures", "orchestrator_error", "cleanup", "driver_exit")}
 brief["observer"] = {k: v for k, v in summary.get("observer", {}).items() if k != "processes"}
 brief["failures"] = (driver.get("failures") or [])[:12]
 print(json.dumps(brief, indent=1))

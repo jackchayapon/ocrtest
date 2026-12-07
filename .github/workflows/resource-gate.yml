@@ -29,6 +29,16 @@ jobs:
           persist-credentials: false
       - name: Build the backend image exactly as it is deployed
         run: docker build --pull -t ocrlab-gate:candidate backend
+      # Reported, not enforced: the cold-start measurement is evidence for the owner's pending
+      # gate decision (see scripts/resource_gate/README.md), not a redefinition of the gate.
+      # It runs first on purpose. The first container started from a freshly built image is
+      # charged for the image's own pages, which is the cold state; starting the gate runs
+      # after it lets them measure the state their protocol is defined for. Each summary
+      # records which state it really measured (measured_state).
+      - name: Cold-start measurement (report only)
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label cold-1 --mode main --topup 0 --cold
       # Each run is an independent stack (fresh containers, volumes and database) on an
       # internal network with no published ports. --enforce fails the step when that single
       # run breaks an absolute gate, so a median can never hide one bad run.
@@ -42,12 +52,6 @@ jobs:
         run: >-
           python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
           --label recover-1 --mode recover --topup 220000000 --enforce
-      # Reported, not enforced: the cold-start measurement is evidence for the owner's pending
-      # gate decision (see scripts/resource_gate/README.md), not a redefinition of the gate.
-      - name: Cold-start measurement (report only)
-        run: >-
-          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
-          --label cold-1 --mode main --topup 0 --cold
       - name: Summary
         if: always()
         run: python scripts/resource_gate/compare.py gate-1 gate-2 gate-3 cold-1 recover-1 | tee -a "$GITHUB_STEP_SUMMARY"

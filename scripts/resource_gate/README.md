@@ -61,6 +61,14 @@ from the command line on purpose.
   higher than the top-up protocol and exceeded the 409.6 MB target in two of three runs, with
   no OOM. Whether cold start becomes an enforced gate is an open owner decision, so CI reports
   it without enforcing it.
+- **A run can be cold without `--cold`.** The first container started after the image was
+  built, or after the host dropped its page cache, is charged for the image's pages at start;
+  the top-up then has nothing to add. At candidate `565197b` such a run peaked at
+  417,984,512 B and failed the target under `--enforce`, while the three runs after it passed
+  at 396.7–398.6 MB. Every summary records the state it really measured as `measured_state`
+  (`gate-equivalent`, `cold` or `natural`) and `compare.py` prints it. The gate is not relaxed
+  for a cold run: `--enforce` still fails it. CI starts the report-only cold measurement first
+  so that the enforced runs measure the state their protocol is defined for.
 - **Identical runs differ by 4–6 MB** (per-CPU memcg charge batching, allocator timing). A
   baseline-versus-candidate delta therefore needs at least three runs per side and mode;
   compare medians and report min/max/spread. One run per side cannot resolve the
