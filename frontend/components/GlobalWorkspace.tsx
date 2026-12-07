@@ -23,6 +23,7 @@ import {CalculationPrompt,EvaluationLoading} from './EvaluationFeedback';
 import type {SpatialReference} from '@/types/spatial-comparison';
 import type {DocumentViewControls} from './DocumentViewer';
 import {isFullImageCase} from "@/lib/full-image-lines";
+import {prefillNotice} from "@/lib/gt-prefill";
 const DocumentViewer=dynamic(()=>import("./DocumentViewer"),{ssr:false});
 const fieldName=(f:GlobalField)=>`Field ${String(f.field_index).padStart(2,"0")}`;
 
@@ -119,7 +120,7 @@ export default function GlobalWorkspace({initialCase,stage}:{initialCase:TestCas
  <WorkflowSteps stage={stage} saved={saved} uploadUrl={`/?document=${doc.id}${doc.document_type==="pdf"?`&page=${doc.page_number??1}`:""}`} busy={busy}/>
  {error&&<div className="error-banner" role="alert">{error}</div>}{saveMessage&&<p role="status" className="notice-banner">{saveMessage}</p>}
  <div className="text-sm text-slate-600" data-testid="job-workload-limits">{configState==="ready"?`เลือกได้สูงสุด ${workload.max_job_fields} Fields และ ${workload.max_job_pipelines} Pipelines · ระบบจะประมวลผลตามลำดับอัตโนมัติ`:configState==="loading"?<p role="status">กำลังโหลดขีดจำกัด…</p>:<p role="alert">โหลดการตั้งค่าไม่ได้ <button className="underline" onClick={()=>{setConfigState("loading");setConfigRetry(n=>n+1);}}>ลองโหลดการตั้งค่าอีกครั้ง</button></p>}</div>
- {stage==="ground-truth"&&!comparison&&!saved.document_gt_confirmed_at&&!fields.some(f=>f.confirmed_at)&&saved.gt_prefill&&["ready","partial","unavailable","pending"].includes(saved.gt_prefill.status)&&<p role="status" className="notice-banner" data-testid="gt-prefill-notice">{saved.gt_prefill.status==="ready"||saved.gt_prefill.status==="partial"?"เติม GT ฉบับร่างจาก Custom DET v6 (thai_ft_v2) + REC v6 (thai_ft_v1) แล้ว กรุณาตรวจและแก้ไขก่อนยืนยันคำนวณ":"ยังไม่มีข้อความตั้งต้นจาก OCR กรุณากรอก GT ด้วยตนเอง"}{saved.gt_prefill.status==="partial"&&" · บาง Field ยังไม่มีข้อความ กรุณากรอกให้ครบ"}</p>}
+ {stage==="ground-truth"&&!comparison&&!saved.document_gt_confirmed_at&&!fields.some(f=>f.confirmed_at)&&saved.gt_prefill&&["ready","partial","unavailable","pending"].includes(saved.gt_prefill.status)&&<p role="status" className="notice-banner" data-testid="gt-prefill-notice">{prefillNotice(saved.gt_prefill)}{saved.gt_prefill.status==="partial"&&" · บาง Field ยังไม่มีข้อความ กรุณากรอกให้ครบ"}</p>}
  {stage==="ground-truth"&&(searchParams.get("partial")==="1"||latestRuns.some(r=>r.status==="error"))&&<p role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3">OCR สำเร็จบางส่วน — มี Field/Pipeline ที่ล้มเหลว ผลที่สำเร็จยังใช้กรอก GT ได้ ตรวจรายละเอียดข้อผิดพลาดก่อนประเมิน</p>}
  {stage==="ground-truth"&&<SafeDebugPanel/>}
  {alignmentOpen&&<LargeDialog title="จัดตำแหน่ง Ground Truth สำหรับรูปเต็ม" onClose={()=>{if(!alignmentDirty&&!busy)setAlignmentOpen(false);}}>

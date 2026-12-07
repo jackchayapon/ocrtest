@@ -52,7 +52,8 @@ async function start(page: Page, request: APIRequestContext, definitions: Defini
 // The GT draft comes from the assistance pipeline, never from a pipeline under test. The user
 // reads it against the page and confirms it; here it is checked against the page's known lines.
 async function reviewDraftAndAskForScores(page: Page) {
-  await expect(page.getByTestId("gt-prefill-notice")).toContainText("ฉบับร่าง");
+  // The notice names the models the backend actually used for this draft (gt_prefill_service).
+  await expect(page.getByTestId("gt-prefill-notice")).toContainText("ฉบับร่างจาก Custom DET v6 (thai_ft_v1) + REC v5 (thai_ft_v6)");
   await expect(page.getByLabel("Ground Truth ทั้งเอกสาร", { exact: true })).toHaveValue(LINES.join("\n"));
   await page.getByRole("button", { name: "ยืนยันเพื่อคำนวณ", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "จัดตำแหน่ง Ground Truth สำหรับรูปเต็ม", exact: true });
