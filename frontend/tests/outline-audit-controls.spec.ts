@@ -21,7 +21,7 @@ const at = (cellIndex: number) => baseCells.indexOf(cellIndex); // position of a
 // The first Field is the selected one after loading: purple overlay instead of the plain outline.
 const plainFor = (boxes: Box[]) => boxes.map((_, index) => index !== 0);
 
-async function render(page: Page, request: APIRequestContext, boxes: Box[]) {
+async function render(page: Page, request: APIRequestContext, boxes: Box[], withGroundTruth: number[] = [0]) {
   const config = await (await request.post(`${api}/api/pipelines`, { data: {
     name: `Outline ${randomUUID()}`, source: "custom", execution_mode: "integrated", version: "6", det_weight: "baseline", rec_weight: "baseline",
   } })).json();
@@ -35,7 +35,8 @@ async function render(page: Page, request: APIRequestContext, boxes: Box[]) {
     } })).json();
     // One Field with Ground Truth keeps the automatic draft prefill off, so every other Field
     // stays "missing Ground Truth" and is drawn with the plain red outline the audit measures.
-    const fields = boxes.map((roi, index) => ({ id: randomUUID(), field_index: index + 1, source: "manual", ground_truth_raw: index === 0 ? "draft" : null, roi }));
+    // With names hidden such a Field also gets a small triangle above its top-left corner.
+    const fields = boxes.map((roi, index) => ({ id: randomUUID(), field_index: index + 1, source: "manual", ground_truth_raw: withGroundTruth.includes(index) ? "draft" : null, roi }));
     const saved = await request.put(`${api}/api/test-cases/${created.id}/global-fields`, { data: { fields, confirmed: true } });
     expect(saved.status(), await saved.text()).toBe(200);
     const job = await (await request.post(`${api}/api/test-cases/${created.id}/jobs`, { data: { pipelines: [config.pipeline_id], idempotency_key: randomUUID() } })).json();
@@ -134,9 +135,11 @@ test("outline audit: accepts a correct render and reports every defect class", a
   expect(describeFindings(auditOutlines(second.hidden, withoutUnrelated, { labelsVisible: false, plain: plainFor(withoutUnrelated), page: samplePage }))).toBe("");
 
   // 7. Unexpected additional box that is not on the grid, on a third real render: no probe
-  //    crosses it, so the frame comparison has to catch it.
+  //    crosses it, so the frame comparison has to catch it. The stray box has Ground Truth so
+  //    that it draws only an outline: without it, its missing-GT triangle (drawn above the box)
+  //    would land on the probes of Fields 35 and 42, which this control is not about.
   const stray: Box = { x1: 290, y1: 690, x2: 350, y2: 770 };
-  const third = await render(page, request, [...base, stray]);
+  const third = await render(page, request, [...base, stray], [0, base.length]);
   expect(describeFindings(auditOutlines(third.hidden, base, { labelsVisible: false, plain, page: samplePage }))).toBe("");
   expect(differencesOutside(good.hidden, third.hidden, base, { labels: false }).different).toBeGreaterThan(20);
   // Told about the stray box, the comparison is clean again.

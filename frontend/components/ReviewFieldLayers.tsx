@@ -1,7 +1,7 @@
 "use client";
 import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef} from 'react';
 import type Konva from 'konva';
-import {Group,Layer,Rect} from 'react-konva';
+import {Group,Layer,Rect,RegularPolygon} from 'react-konva';
 import type {ROI} from '@/types';
 import FieldLabel from './FieldLabel';
 import {fullLabel,layoutLabels,type LabelParts} from '@/lib/field-label';
@@ -43,7 +43,10 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
  return <Layer name="fixed-review-fields"><Group ref={group} x={x} y={y} scaleX={scale} scaleY={scale}>
   {fields.map(field=><Group key={field.id} name="global-layout-field" listening={interactive&&!field.placeholder} onClick={()=>onSelect(field.id)} onTap={()=>onSelect(field.id)}>
    <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showFields||field.placeholder?field.color:undefined} strokeWidth={OUTLINE/scale} dash={field.placeholder?[6/scale,3/scale]:field.error?[5/scale,3/scale]:undefined} fill={field.placeholder?'rgba(250,204,21,0.16)':'rgba(0,0,0,0)'}/>
-   {showLabels&&showFields&&placements.get(field.id)&&<FieldLabel x={field.roi.x1} y={field.roi.y1} scale={scale} text={placements.get(field.id)!.text} inside={placements.get(field.id)!.inside} color={field.color}/>}
+   {showLabels&&placements.get(field.id)&&<FieldLabel x={field.roi.x1} y={field.roi.y1} scale={scale} text={placements.get(field.id)!.text} inside={placements.get(field.id)!.inside} color={field.color}/>}
+   {/* REQ-07: with names hidden, a Field without GT keeps a shape cue (not colour alone): a small
+       triangle where its label would be. It stays drawn when outlines are hidden. */}
+   {!showLabels&&field.parts.missing&&!field.placeholder&&<RegularPolygon name="missing-gt-marker" sides={3} radius={6/scale} x={field.roi.x1+8/scale} y={Math.max(7/scale,field.roi.y1-9/scale)} fill="#dc2626" stroke="#ffffff" strokeWidth={1/scale} listening={false}/>}
   </Group>)}
  </Group></Layer>;
 });

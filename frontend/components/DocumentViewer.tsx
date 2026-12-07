@@ -12,6 +12,7 @@ import {
   MousePointer2,
   RotateCcw,
   ScanLine,
+  SquareDashed,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -142,7 +143,8 @@ export default function DocumentViewer({
   const previewSource=usePreviewSource(imageUrl);
   const [panMode, setPanMode] = useState(false);
   const [showBoxes, setShowBoxes] = useState(true);
-  const showAllFields = true;
+  // REQ-03: outlines and names are independent controls; both start shown (default look).
+  const [showAllFields,setShowAllFields]=useState(true);
   const [localFieldLabels,setShowFieldLabels]=useState(true);
   const showFieldLabels=fieldLabelsVisible??localFieldLabels;
   const showSelectedField = true;
@@ -450,7 +452,7 @@ export default function DocumentViewer({
 
   return (
     <div
-      className={`flex ${fillParent ? "lg:h-full" : ""} ${compactReference ? "min-h-[380px]" : "min-h-[520px]"} flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white`}
+      className={`flex ${fillParent ? "lg:h-full" : ""} ${compactReference ? "min-h-[380px]" : "min-h-[520px]"} @container flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white`}
       data-testid="document-viewer"
       aria-busy={!image&&!failed}
       data-highlighted-det-count={highlightedBoxIds.length}
@@ -462,7 +464,7 @@ export default function DocumentViewer({
       data-view-y={view.y}
       data-view-scale={view.scale}
     >
-      {!hideToolbar&&<div className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
+      {!hideToolbar&&<div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
         <div
           className="flex flex-wrap items-center gap-1"
           role="toolbar"
@@ -509,7 +511,8 @@ export default function DocumentViewer({
             <Crop size={16} />
           </button>}
           <span className="mx-1 h-5 w-px bg-slate-200" />
-          {showGlobalFieldToggle && !!globalFields?.length && <button type="button" aria-label="แสดงชื่อ Field" aria-pressed={showFieldLabels} title={showFieldLabels ? "ซ่อนชื่อ Field ทั้งหมด โดยยังแสดงกรอบ" : "แสดงชื่อ Field ทั้งหมด"} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" onClick={()=>setShowFieldLabels(v=>!v)}><ScanLine size={16}/>{showFieldLabels ? "ซ่อนชื่อ Field" : "แสดงชื่อ Field"}</button>}
+          {showGlobalFieldToggle && !!globalFields?.length && <button type="button" aria-label="แสดงชื่อ Field" aria-pressed={showFieldLabels} title={showFieldLabels ? "ซ่อนชื่อ Field ทั้งหมด โดยยังแสดงกรอบ" : "แสดงชื่อ Field ทั้งหมด"} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" onClick={()=>setShowFieldLabels(v=>!v)}><ScanLine size={16} aria-hidden="true"/><span className="@max-[520px]:sr-only">{showFieldLabels ? "ซ่อนชื่อ Field" : "แสดงชื่อ Field"}</span></button>}
+          {showGlobalFieldToggle && !!globalFields?.length && <button type="button" aria-label="แสดงเส้นกรอบ Field" aria-pressed={showAllFields} title={showAllFields ? "ซ่อนเส้นกรอบ Field โดยยังเลือกกรอบได้และแสดงกรอบที่เลือก" : "แสดงเส้นกรอบ Field ทั้งหมด"} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" onClick={()=>setShowAllFields(v=>!v)}><SquareDashed size={16} aria-hidden="true"/><span className="@max-[570px]:sr-only">{showAllFields ? "ซ่อนเส้นกรอบ" : "แสดงเส้นกรอบ"}</span></button>}
           {!!boxes.length && <button
             type="button"
             aria-label={reviewMode ? "แสดงกรอบ DET ทั้งหมด" : showBoxes ? t("Hide OCR boxes") : t("Show OCR boxes")}
@@ -723,7 +726,7 @@ export default function DocumentViewer({
                 {!reviewMode&&globalFields?.filter(f=>f.id!==selectedGlobalFieldId).map(field => (
                   <Group key={field.id} name="global-layout-field" onClick={() => onSelectGlobalField?.(field.id)} onTap={() => onSelectGlobalField?.(field.id)} listening={!regionMode && !panMode}>
                     <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "#7c3aed" : "#2563eb") : undefined} strokeWidth={selectedGlobalFieldIds.includes(field.id)?2:1.25} strokeScaleEnabled={false} fill={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "rgba(124,58,237,0.18)" : "rgba(37,99,235,0.04)") : "rgba(0,0,0,0)"} />
-                    {showAllFields && showFieldLabels && layoutPlacements.get(field.id) && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={layoutPlacements.get(field.id)!.text} inside={layoutPlacements.get(field.id)!.inside} color="#1d4ed8" />}
+                    {showFieldLabels && layoutPlacements.get(field.id) && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={layoutPlacements.get(field.id)!.text} inside={layoutPlacements.get(field.id)!.inside} color="#1d4ed8" />}
                   </Group>
                 ))}
                 {!!suggestions.length && onSelectSuggestion && (
