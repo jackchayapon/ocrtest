@@ -94,9 +94,9 @@ export function CompactErrorAnalysis({example,title,pending=false}:{example:Comp
   return <section className="comparison-card" id="comparison-errors"><h2><FileText/> วิเคราะห์ข้อผิดพลาด OCR</h2><p className="comparison-subtitle">ดูรายละเอียดว่าโมเดลผิดตรงไหน</p><div className="comparison-tabs" role="tablist" aria-label="วิเคราะห์ข้อผิดพลาด OCR">{["เทียบทีละตัวอักษร","แยกตามชนิด","ดูทีละบรรทัด"].map(t=><button key={t} role="tab" aria-selected={tab===t} onClick={()=>setTab(t)}>{t}</button>)}</div>{example?<div role="tabpanel"><span className="badge neutral">{title}</span><p className="filter-note">{example.fieldId?"Field นี้":"เอกสารนี้"} · {example.testCase.document.filename}</p>{!e?.spans?<><p className="comparison-text">OCR: {example.textB}</p><p className="comparison-text">GT: {example.gt}</p><p role="status">{pending?"กำลังโหลดรายละเอียด alignment…":alignmentUnavailable}</p></>:tab==="แยกตามชนิด"?<AlignmentSummary spans={e.spans}/>:tab==="ดูทีละบรรทัด"?<Diff evaluation={e} text={example.textB} gt={example.gt}/>:<AlignmentRows spans={e.spans}/>}</div>:<p className="comparison-empty">เลือกคู่ที่มี Ground Truth ยืนยันและผลพร้อมเปรียบเทียบ</p>}</section>;
 }
 
-export function PipelineSideBySide({data,cases,pair,setPair,onNextPage,hasNext}:{data:Comparison;cases:TestCase[];pair:[string,string];setPair:(p:[string,string])=>void;onNextPage:()=>void;hasNext:boolean}) {
+export function PipelineSideBySide({data,cases,contract,pair,setPair,onNextPage,hasNext}:{data:Comparison;cases:TestCase[];contract:1|2;pair:[string,string];setPair:(p:[string,string])=>void;onNextPage:()=>void;hasNext:boolean}) {
   const [selected,setSelected]=useState<string|null>(null), [detail,setDetail]=useState<TestCase|null>(null), [error,setError]=useState(""), [retry,setRetry]=useState(0);
-  const examples=comparisonExamples(cases,...pair);
+  const examples=comparisonExamples(cases,...pair,contract);
   const candidate=examples.find(e=>e.key===selected)??examples[0]??null;
   const index=candidate?examples.findIndex(e=>e.key===candidate.key):0;
   const caseId=candidate?.testCase.id;
@@ -106,7 +106,7 @@ export function PipelineSideBySide({data,cases,pair,setPair,onNextPage,hasNext}:
     getTestCase(caseId).then(c=>{if(active){setDetail(c);setError("");}}).catch(()=>{if(active){setDetail(null);setError("โหลดรายละเอียดไม่สำเร็จ กรุณาลองใหม่");}});
     return ()=>{active=false;};
   },[caseId,retry]);
-  const hydrated=detail && candidate && detail.id===candidate.testCase.id?comparisonExamples([detail],...pair).find(e=>e.key===candidate.key):null;
+  const hydrated=detail && candidate && detail.id===candidate.testCase.id?comparisonExamples([detail],...pair,contract).find(e=>e.key===candidate.key):null;
   // A current detail response can invalidate eligibility (GT cleared or run failed).
   // Never replace that authoritative result with a stale history example.
   const example=detail && candidate && detail.id===candidate.testCase.id ? hydrated ?? null : candidate;

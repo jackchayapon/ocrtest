@@ -354,32 +354,60 @@ test("Evaluation Contract cohort: one version at a time, never mixed in averages
  await fixtures(page);
  const cohortRequests:URL[]=[];page.on("request",r=>{const u=new URL(r.url());if(["/api/analytics/summary","/api/analytics/comparison","/api/matrix"].includes(u.pathname))cohortRequests.push(u);});
  await page.route("**/api/analytics/summary*",r=>{const v=new URL(r.request().url()).searchParams.get("contract_version")==="2"?2:1;return r.fulfill({json:{history_cases:2,contract_version:v,other_contract_results:v===2?4:1}});});
- const c=sample("cohort-row");
+ // Row 1, whole-document case: its contract is the marker of each run's document evaluation.
+ const c=sample("cohort-row");c.evaluation_mode="whole_document";c.ground_truth_raw="กข";c.document_gt_confirmed_at="2026-10-07";
  c.runs=[{...c.runs[0],id:"run-v1",pipeline_id:ids[0],status:"success",metrics:{cer:.05,wer:1,exact_match:false}},
   {...c.runs[0],id:"run-v2",pipeline_id:ids[1],status:"success",metrics:{cer:.01,wer:1,exact_match:false},document_evaluation:{...evaluation,cer:.01,prediction:"x",mode:"whole_document",evaluated_at:"2026-12-07T00:00:00Z",contract_version:2}}];
- await page.route("**/api/history*",r=>r.fulfill({json:[c]}));
+ // Row 2, per-Field case: its contract is the highest marker of its confirmed Field evaluations
+ // (MatrixService.run_contract). The run of the other pipeline has no score: it has no contract
+ // and is shown as it is in both views.
+ const f=sample("cohort-field");
+ f.runs[0]={...f.runs[0],metrics:{cer:.2,wer:1,exact_match:false},fields:[{...f.runs[0].fields![0],evaluation:{...evaluation,cer:.2,contract_version:2} as FieldComparison}]};
+ f.runs[1]={...f.runs[1],metrics:{cer:null,wer:null,exact_match:null},fields:[{...f.runs[1].fields![0],evaluation:null}]} as unknown as TestCase["runs"][number];
+ await page.route("**/api/history*",r=>r.fulfill({json:[c,f]}));
  await page.goto("/matrix?mode=detailed");
  const select=page.getByRole("combobox",{name:"สัญญาการประเมิน",exact:true}),notice=page.getByTestId("contract-cohort-notice");
  await expect(select).toHaveValue("1");
  await expect(notice).toHaveText(/มี 1 ผล.*Evaluation Contract v2.*ไม่นำมาเฉลี่ยรวม.*แสดงเฉพาะ v1/);
  expect(cohortRequests.length).toBeGreaterThan(0);for(const u of cohortRequests)expect(u.searchParams.has("contract_version")).toBe(false);
- const openTable=async()=>{const summary=page.locator("details>summary").filter({hasText:"เปรียบเทียบรายชุดทดสอบ"});if(!await summary.locator("..").evaluate(e=>e.hasAttribute("open")))await summary.click();return page.getByRole("table",{name:"เปรียบเทียบรายชุดทดสอบ"}).locator("tbody tr");};
- let row=await openTable();
+ const openTable=async()=>{const summary=page.locator("details>summary").filter({hasText:"เปรียบเทียบรายชุดทดสอบ"});if(!await summary.locator("..").evaluate(e=>e.hasAttribute("open")))await summary.click();const rows=page.getByRole("table",{name:"เปรียบเทียบรายชุดทดสอบ"}).locator("tbody tr");return [rows.filter({hasText:"cohort-row.png"}),rows.filter({hasText:"cohort-field.png"})];};
+ let [row,fieldRow]=await openTable();
  await expect(row.locator("td").nth(2)).toContainText("ประเมินด้วย Evaluation Contract v2 · ไม่เทียบในมุมมองนี้");
  await expect(row.locator("td").nth(2)).not.toContainText("1.0%");
  await expect(row.locator(".comparison-cer-best")).toHaveCount(1);await expect(row.locator("td").nth(1)).toHaveClass(/comparison-cer-best/);
+ await expect(fieldRow.locator("td").nth(1)).toContainText("ประเมินด้วย Evaluation Contract v2 · ไม่เทียบในมุมมองนี้");
+ await expect(fieldRow.locator("td").nth(1)).not.toContainText("20.0%");
+ await expect(fieldRow.locator("td").nth(2)).not.toContainText("ประเมินด้วย");await expect(fieldRow.locator(".comparison-cer-best")).toHaveCount(0);
  // v2 cohort: chosen explicitly, sent to every dashboard request, kept in the URL.
  cohortRequests.length=0;
  await select.selectOption("2");
  await expect.poll(()=>new URL(page.url()).searchParams.get("contract")).toBe("2");
  await expect(notice).toHaveText(/มี 4 ผล.*Evaluation Contract v1.*แสดงเฉพาะ v2/);
  expect(cohortRequests.length).toBeGreaterThan(0);for(const u of cohortRequests)expect(u.searchParams.get("contract_version")).toBe("2");
- row=await openTable();
+ [row,fieldRow]=await openTable();
  await expect(row.locator("td").nth(1)).toContainText("ประเมินด้วย Evaluation Contract v1 · ไม่เทียบในมุมมองนี้");
  await expect(row.locator("td").nth(2)).toHaveClass(/comparison-cer-best/);
+ await expect(fieldRow.locator("td").nth(1)).toContainText("20.0%");await expect(fieldRow.locator("td").nth(1)).toHaveClass(/comparison-cer-best/);
+ await expect(fieldRow.locator("td").nth(2)).not.toContainText("ประเมินด้วย");
  await page.reload();
  await expect(select).toHaveValue("2");await expect(notice).toContainText("แสดงเฉพาะ v2");
  await select.selectOption("1");
  await expect.poll(()=>new URL(page.url()).searchParams.has("contract")).toBe(false);
  await expect(notice).toContainText("แสดงเฉพาะ v1");
+});
+
+// The side-by-side examples only pair two runs scored under the chosen contract.
+test("Evaluation Contract cohort: side-by-side examples never pair runs of different contracts",()=>{
+ const c=sample("pair");
+ expect(comparisonExamples([c],ids[0],ids[1],1)).toHaveLength(1);
+ expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(0);
+ c.runs[1].fields![0].evaluation={...c.runs[1].fields![0].evaluation!,contract_version:2} as FieldComparison;
+ expect(comparisonExamples([c],ids[0],ids[1],1)).toHaveLength(0);
+ expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(0);
+ expect(comparisonExamples([c],ids[0],ids[1])).toHaveLength(1); // without a cohort: unchanged behaviour
+ c.runs[0].fields![0].evaluation={...c.runs[0].fields![0].evaluation!,contract_version:2} as FieldComparison;
+ expect(comparisonExamples([c],ids[0],ids[1],2)).toHaveLength(1);
+ // An unconfirmed Field's evaluation does not decide the contract (the server ignores it too).
+ const u=sample("pair-unconfirmed");u.runs.forEach(r=>{r.fields![0].confirmed_at=null;r.fields![0].evaluation={...r.fields![0].evaluation!,contract_version:2} as FieldComparison;});
+ expect(comparisonExamples([u],ids[0],ids[1],1)).toHaveLength(1);
 });

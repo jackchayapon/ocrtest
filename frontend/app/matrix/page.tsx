@@ -10,6 +10,7 @@ import {ByType} from "@/components/ComparisonDecision";
 import { ComparisonHero, PipelineRanking, DocumentTypeWinners, PipelineSideBySide } from "@/components/ComparisonDashboard";
 import { ComparisonSummary } from "@/components/ComparisonSummary";
 import { ContractCohortNotice } from "@/components/AnalyticsKpis";
+import { runContract } from "@/lib/evaluation-contract";
 import type {Comparison} from "@/types/comparison";
 import { pipelineLabel, userError } from "@/lib/i18n/th";
 import type {
@@ -89,7 +90,9 @@ export default function MatrixPage() {
   const visible = cases;
   // The per-test table shows each latest run's own CER. A run scored under the other contract is
   // not shown as a number here and takes no part in the row's lowest-CER mark.
-  const inCohort = (run: ReturnType<typeof latestTestRun>) => (run?.document_evaluation?.contract_version === 2 ? 2 : 1) === contract;
+  // Same rule as the server (MatrixService.run_contract). A run without a score has no contract and
+  // is shown as it is (not tested, failed or no Ground Truth).
+  const otherContract = (c: TestCase, run: ReturnType<typeof latestTestRun>) => run?.status === "success" && run.metrics?.cer != null && runContract(c, run) !== contract;
   const selected = decision?.pipelines ?? [];
   const identities=decision?.pipelines??[];
   const defaults:[string,string]=[decision?.overall.recommendation??decision?.overall.ranking[0]?.pipeline_id??identities[0]?.pipeline_id??"",decision?.overall.ranking[1]?.pipeline_id??identities[1]?.pipeline_id??""];
@@ -125,7 +128,7 @@ export default function MatrixPage() {
             {decision && (display.view === "overall" ? <>
               <ComparisonHero data={decision} rows={matrix} onCompare={()=>compare()}/>
               <div className="comparison-main-grid"><PipelineRanking data={decision} configs={configs} rows={matrix} onCompare={compare}/><DocumentTypeWinners data={decision} onAll={()=>display.update("view","by-type")}/></div>
-              <PipelineSideBySide key={offset} data={decision} cases={cases} pair={pair} setPair={setChosenPair} hasNext={hasNext} onNextPage={()=>setOffset(n=>n+20)}/>
+              <PipelineSideBySide key={`${offset}:${contract}`} data={decision} cases={cases} contract={contract} pair={pair} setPair={setChosenPair} hasNext={hasNext} onNextPage={()=>setOffset(n=>n+20)}/>
             </> : <ByType data={decision}/>)}
             <details className="panel panel-body"><summary className="cursor-pointer font-semibold">เปรียบเทียบรายชุดทดสอบ</summary>
             <p className="filter-note">สีเขียวแสดง CER ต่ำสุดในแถว ไม่ใช่ผู้ชนะโดยรวม</p>
@@ -163,7 +166,7 @@ export default function MatrixPage() {
                       </thead>
                       <tbody>
                         {visible.map((c) => {
-                          const best = testMinimumCer(c, selected.map(p => p.pipeline_id).filter(id => inCohort(latestTestRun(c, id))));
+                          const best = testMinimumCer(c, selected.map(p => p.pipeline_id).filter(id => !otherContract(c, latestTestRun(c, id))));
                           return (
                           <tr key={c.id}>
                             <td>
@@ -182,14 +185,14 @@ export default function MatrixPage() {
                             </td>
                             {selected.map((p) => {
                               const r = latestTestRun(c, p.pipeline_id);
-                              const isBest = r?.status === "success" && inCohort(r) && isMinimumCer(r.metrics?.cer, best.minimum);
+                              const isBest = r?.status === "success" && !otherContract(c, r) && isMinimumCer(r.metrics?.cer, best.minimum);
                               return (
                                 <td key={p.pipeline_id} className={isBest ? "comparison-cer-best" : r?.status === "error" ? "comparison-cer-error" : !r || r.metrics?.cer == null ? "comparison-cer-missing" : undefined}>
                                   {!r ? (
                                     <span className="muted">ยังไม่ทดสอบ</span>
                                   ) : r.status === "error" ? (
                                     <span className="badge error">ประมวลผลไม่สำเร็จ</span>
-                                  ) : !inCohort(r) ? (
+                                  ) : otherContract(c, r) ? (
                                     <span className="muted" data-testid="other-contract-result">ประเมินด้วย Evaluation Contract v{contract === 2 ? 1 : 2} · ไม่เทียบในมุมมองนี้</span>
                                   ) : (
                                     <>
