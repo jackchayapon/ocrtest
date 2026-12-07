@@ -19,6 +19,7 @@ import {
 import type { AutoROISuggestion, ROI, ViewerBox } from "@/types";
 import AutoROIOverlay from "./AutoROIOverlay";
 import FieldLabel from "./FieldLabel";
+import {layoutLabels,STATUS_SYMBOL} from "@/lib/field-label";
 import ReviewFieldLayers from "./ReviewFieldLayers";
 import BoundingBoxLayer from "./BoundingBoxLayer";
 import TestRegionLayer from "./TestRegionLayer";
@@ -120,6 +121,7 @@ export default function DocumentViewer({
   const panStartRef = useRef<{ pointer: Point; view: View } | null>(null);
   const [viewport, setViewport] = useState({ width: 600, height: 580 });
   const [viewportReady,setViewportReady]=useState(false);
+  const [reviewHiddenLabels,setReviewHiddenLabels]=useState(0);
   const [storedView, setStoredView] = useState<{
     source: string;
     view: View;
@@ -176,6 +178,8 @@ export default function DocumentViewer({
   );
 
   const view = onSharedViewChange ? sharedView ? constrainView({scale:sharedView.scale,x:viewport.width/2-sharedView.centerX*sharedView.scale,y:viewport.height/2-sharedView.centerY*sharedView.scale}) : fittedView : storedView?.source === viewSource ? constrainView(storedView.view) : fittedView;
+  const layoutPlacements = useMemo(() => layoutLabels((globalFields ?? []).filter(f => f.id !== selectedGlobalFieldId).map(f => ({id: f.id, x1: f.roi.x1, y1: f.roi.y1, x2: f.roi.x2, parts: {name: f.label ?? `Field ${String(f.field_index).padStart(2, "0")}`, index: f.label ? null : f.field_index, missing: false, error: false}})), view.scale), [globalFields, selectedGlobalFieldId, view.scale]);
+  const hiddenLabels = !showFieldLabels ? 0 : reviewMode ? reviewHiddenLabels : (globalFields ?? []).filter(f => f.id !== selectedGlobalFieldId).length - layoutPlacements.size;
   useEffect(()=>{if(storedView&&!onSharedViewChange)try{sessionStorage.setItem(`ocrlab-view:${storedView.source}`,JSON.stringify(storedView));}catch{/* Optional browser state; in-page controls still work. */}},[storedView,onSharedViewChange]);
   useEffect(()=>{if(viewportReady&&controlsRef&&onSharedViewChange&&!sharedView)onSharedViewChange({scale:fittedView.scale,centerX:width/2,centerY:height/2});},[viewportReady,controlsRef,onSharedViewChange,sharedView,fittedView.scale,width,height]);
   const setView = useCallback(
@@ -644,7 +648,7 @@ export default function DocumentViewer({
                 {!reviewMode&&globalFields?.filter(f=>f.id!==selectedGlobalFieldId).map(field => (
                   <Group key={field.id} name="global-layout-field" onClick={() => onSelectGlobalField?.(field.id)} onTap={() => onSelectGlobalField?.(field.id)} listening={!regionMode && !panMode}>
                     <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "#7c3aed" : "#2563eb") : undefined} strokeWidth={selectedGlobalFieldIds.includes(field.id)?2:1.25} strokeScaleEnabled={false} fill={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "rgba(124,58,237,0.18)" : "rgba(37,99,235,0.04)") : "rgba(0,0,0,0)"} />
-                    {showAllFields && showFieldLabels && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={field.label ?? `Field ${String(field.field_index).padStart(2,"0")}`} color="#1d4ed8" />}
+                    {showAllFields && showFieldLabels && layoutPlacements.get(field.id) && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={layoutPlacements.get(field.id)!.text} inside={layoutPlacements.get(field.id)!.inside} color="#1d4ed8" />}
                   </Group>
                 ))}
                 {!!suggestions.length && onSelectSuggestion && (
@@ -692,7 +696,7 @@ export default function DocumentViewer({
               </Group>
             )}
           </Layer>
-          {image&&reviewMode&&<ReviewFieldLayers fields={globalFields??[]} x={view.x} y={view.y} scale={view.scale} selected={selectedGlobalFieldId} showFields={showAllFields} showLabels={showFieldLabels} interactive={!panMode} color={globalFieldColor} missing={missingGTFieldIds} errors={errorFieldIds} mismatches={mismatchFieldIds} onSelect={onSelectGlobalField}/>}
+          {image&&reviewMode&&<ReviewFieldLayers fields={globalFields??[]} x={view.x} y={view.y} scale={view.scale} selected={selectedGlobalFieldId} showFields={showAllFields} showLabels={showFieldLabels} interactive={!panMode} color={globalFieldColor} missing={missingGTFieldIds} errors={errorFieldIds} mismatches={mismatchFieldIds} onSelect={onSelectGlobalField} onHiddenLabels={setReviewHiddenLabels}/>}
         </Stage>
         {regionMode && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg">
@@ -716,6 +720,8 @@ export default function DocumentViewer({
       </div>
 
       <div className="grid min-h-10 shrink-0 gap-1 border-t border-slate-200 bg-white px-3 py-2 text-[10px] text-slate-400">
+        {/* The legend keeps its line while names are hidden (invisible, not removed) so toggling names never resizes the canvas. */}
+        {(reviewMode||showGlobalFieldToggle)&&!!globalFields?.length&&<span className={`text-xs text-slate-600 ${showFieldLabels?"":"invisible"}`} aria-hidden={!showFieldLabels} data-testid="field-label-legend">ป้ายย่อเมื่อกรอบแคบ: <span className="font-semibold">07 {STATUS_SYMBOL.missing}</span> = ไม่มี GT · <span className="font-semibold">{STATUS_SYMBOL.error}</span> = OCR error · เลือกกรอบหรือซูมเพื่อดูชื่อเต็ม{hiddenLabels>0&&<span data-testid="field-labels-hidden"> · ซ่อนป้าย {hiddenLabels} รายการที่ชิดกันเกินไป ซูมเข้าเพื่อดู</span>}</span>}
         {reviewMode&&<span className="h-12 w-full overflow-y-auto text-xs text-slate-500">{globalFields?.find(f=>f.id===selectedGlobalFieldId)?`${globalFields.find(f=>f.id===selectedGlobalFieldId)!.label ?? `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)!.field_index).padStart(2,"0")}`} · `:""}{combinedNavigation?`ลากพื้นที่ว่างเพื่อเลื่อน${onSharedViewChange?'ทั้งสองภาพ':'เอกสาร'} · คลิกกรอบเพื่อเลือก Field`:'ลากด้วยเครื่องมือมือเพื่อเลื่อน'} · Ctrl + ล้อเมาส์เพื่อซูม · ปุ่มลูกศรเลื่อนภาพ · 0 พอดีหน้าจอ</span>}
         <span className="min-w-0 overflow-x-auto whitespace-nowrap font-mono">
           {width.toLocaleString()} × {height.toLocaleString()} px
