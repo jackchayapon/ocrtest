@@ -74,9 +74,12 @@ async function reviewDraftAndAskForScores(page: Page) {
   return dialog;
 }
 
+// The dialog has two fieldsets since Evaluation Contract v2 (the contract choice); the counts live in the Field ID swap.
+const swapGroup = (dialog: Locator) => dialog.getByRole("group", { name: /^สลับ Field ID/ });
+
 async function choose(dialog: Locator, run: Run, status: string) {
   await dialog.getByLabel("Pipeline จัดตำแหน่ง").selectOption(run.id);
-  await expect(dialog.locator("fieldset")).toContainText(status);
+  await expect(swapGroup(dialog)).toContainText(status);
   await expect(dialog.getByText("กำลังแสดงเอกสาร")).toHaveCount(0); // both viewers have drawn the page
   return dialog.getByRole("button", { name: "ยืนยัน Field ID สำหรับ Pipeline นี้", exact: true });
 }
@@ -147,7 +150,7 @@ test("Journey C (1/2): a missing region, a misread character, a split line and a
     await page.screenshot({ path: "test-results/journey/c1-split-by-index.png", fullPage: true });
     await dialog.getByRole("button", { name: "จับคู่ตามตำแหน่งให้อัตโนมัติ", exact: true }).click();
     await expect(dialog.getByTestId("alignment-auto-note")).toHaveText("จับคู่ตามตำแหน่งแล้ว เปลี่ยน Field ID 3 กรอบ · 1 กรอบไม่ทับ GT ใดจึงไม่ถูกจับคู่ — ตรวจผลแล้วกดยืนยันเพื่อบันทึก");
-    await expect(dialog.locator("fieldset")).toContainText("กรอบขาด 0 · กรอบเกิน 1 · กรอบตำแหน่งไม่ตรง 1");
+    await expect(swapGroup(dialog)).toContainText("กรอบขาด 0 · กรอบเกิน 1 · กรอบตำแหน่งไม่ตรง 1");
     await page.screenshot({ path: "test-results/journey/c1-split-by-position.png", fullPage: true });
     await expect(confirm).toBeEnabled();
     await confirm.click();
@@ -256,7 +259,7 @@ test("Journey C (2/2): two lines in one region, a split line reported right part
     await expect(choice.locator("option")).toHaveText(["ยังไม่ได้เลือก", "Field 04", "Field 05", "ไม่จับคู่ (นับเป็นกรอบเกิน)"]);
     await page.screenshot({ path: "test-results/journey/c2-merged-undecided.png", fullPage: true });
     await choice.selectOption({ label: "Field 04" });
-    await expect(dialog.locator("fieldset")).toContainText("กรอบขาด 1 · กรอบเกิน 0 · กรอบตำแหน่งไม่ตรง 0");
+    await expect(swapGroup(dialog)).toContainText("กรอบขาด 1 · กรอบเกิน 0 · กรอบตำแหน่งไม่ตรง 0");
     await expect(dialog.getByTestId("placeholder-gt-4")).toContainText("Field 05 · Field ว่าง · ล็อก");
     await page.screenshot({ path: "test-results/journey/c2-merged-assigned.png", fullPage: true });
     await confirm.click();
@@ -267,7 +270,7 @@ test("Journey C (2/2): two lines in one region, a split line reported right part
     await expect(confirm).toBeDisabled();
     await dialog.getByRole("button", { name: "จับคู่ตามตำแหน่งให้อัตโนมัติ", exact: true }).click();
     await expect(dialog.getByTestId("alignment-auto-note")).toHaveText("จับคู่ตามตำแหน่งแล้ว เปลี่ยน Field ID 3 กรอบ — ตรวจผลแล้วกดยืนยันเพื่อบันทึก");
-    await expect(dialog.locator("fieldset")).toContainText("กรอบขาด 0 · กรอบเกิน 0 · กรอบตำแหน่งไม่ตรง 0");
+    await expect(swapGroup(dialog)).toContainText("กรอบขาด 0 · กรอบเกิน 0 · กรอบตำแหน่งไม่ตรง 0");
     await confirm.click();
     await expect(dialog.getByTestId(`alignment-status-${runs[rightFirst.name].id}`)).toContainText("✓");
 
