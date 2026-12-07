@@ -138,6 +138,34 @@ test("dragging from a Field with the middle button pans and does not edit it; a 
 
 test.describe("touch", () => {
   test.use({ hasTouch: true });
+  // A one-finger drag of the selected box edits it (control); the same drag turned into a pinch by
+  // a second finger is cancelled: the box returns to its saved ROI and nothing is persisted.
+  for (const pinch of [false, true]) test(`one-finger drag of the selected Field ${pinch ? "that becomes a pinch saves nothing" : "moves it (control)"}`, async ({ page }) => {
+    const { viewer, canvas } = await openLayout(page);
+    const roi = async () => (await viewer.getByText(/^พื้นที่ที่เลือก \(ROI\) \(/).textContent())!.match(/\d+/g)!.slice(0, 4).map(Number);
+    const f1 = await toScreen(viewer, canvas, 35, 20);
+    await page.touchscreen.tap(f1.x, f1.y);
+    await expect.poll(roi).toEqual([5, 5, 65, 35]);
+    const before = await settled(page, viewer);
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p, i) => ({ ...p, id: i + 1 })) });
+    await send("touchStart", [f1]);
+    for (let i = 1; i <= 4; i++) await send("touchMove", [{ x: f1.x + 8 * i, y: f1.y + 6 * i }]);
+    const moved = { x: f1.x + 32, y: f1.y + 24 };
+    if (pinch) {
+      await send("touchStart", [moved, { x: moved.x + 60, y: moved.y }]);
+      for (const d of [80, 100, 120]) await send("touchMove", [moved, { x: moved.x + d, y: moved.y }]);
+    }
+    await send("touchEnd", []);
+    await frame(page);
+    if (pinch) {
+      await expect.poll(roi).toEqual([5, 5, 65, 35]);
+      expect((await readView(viewer)).scale).toBeGreaterThan(before.scale * 1.5); // the pinch still zoomed
+    } else {
+      await expect.poll(async () => (await roi())[0]).toBeGreaterThan(5); // the drag moved the box
+    }
+  });
   test("two-finger pinch zooms around the fingers' midpoint", async ({ page }) => {
     const { viewer, canvas } = await openLayout(page);
     const box = (await canvas.boundingBox())!, before = await readView(viewer);

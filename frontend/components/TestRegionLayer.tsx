@@ -21,6 +21,8 @@ interface TestRegionLayerProps {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+/** Node attribute set by the viewer to cancel an edit in progress without saving it. */
+export const EDIT_CANCELLED = "ocrlabEditCancelled";
 
 export default function TestRegionLayer({
   roi,
@@ -49,6 +51,16 @@ export default function TestRegionLayer({
   function commitShape() {
     const shape = shapeRef.current;
     if (!shape) return;
+    if (shape.getAttr(EDIT_CANCELLED)) {
+      // The viewer cancelled this drag/resize (a second finger started a pinch): put the box
+      // back where the saved ROI says and persist nothing.
+      shape.setAttr(EDIT_CANCELLED, false);
+      shape.scale({ x: 1, y: 1 });
+      shape.position({ x: roi.x1, y: roi.y1 });
+      shape.size({ width: regionWidth, height: regionHeight });
+      shape.getLayer()?.batchDraw();
+      return;
+    }
     const nextWidth = clamp(Math.round(shape.width() * shape.scaleX()), 1, imageWidth);
     const nextHeight = clamp(Math.round(shape.height() * shape.scaleY()), 1, imageHeight);
     const x1 = clamp(Math.round(shape.x()), 0, imageWidth - nextWidth);
