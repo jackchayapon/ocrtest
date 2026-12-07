@@ -90,11 +90,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="topbar">
           <nav aria-label="ตำแหน่งปัจจุบัน">
             <span className="muted">OCRLab</span>
-            <span className="breadcrumb-slash">/</span>
+            <span className="breadcrumb-slash" aria-hidden="true">/</span>
             {detail && (
               <>
                 <Link href="/history">ประวัติ</Link>
-                <span className="breadcrumb-slash">/</span>
+                <span className="breadcrumb-slash" aria-hidden="true">/</span>
               </>
             )}
             <strong>{section}</strong>
