@@ -95,7 +95,7 @@ export default function MatrixPage() {
     <div className="page-stack comparison-page">
       <div className="comparison-top"><div><h1>OCR Pipeline Comparison</h1><p>เปรียบเทียบ OCR Pipeline จากผลทดสอบบนเอกสารจริง</p></div></div>
       <div className="comparison-section-head"><div role="tablist" aria-label="ระดับรายละเอียด" className="comparison-tabs"><button role="tab" aria-selected={!detailed} onClick={()=>display.setMode("summary")}>สรุป</button><button role="tab" aria-selected={detailed} onClick={()=>display.setMode("detailed")}>ละเอียด</button></div><button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button></div>
-      {detailed && <div className="comparison-section-head"><div role="tablist" aria-label="มุมมองการเปรียบเทียบ" className="comparison-tabs"><button role="tab" aria-selected={display.view === "overall"} onClick={()=>display.update("view","overall")}>สรุปผล</button><button role="tab" aria-selected={display.view === "by-type"} onClick={()=>display.update("view","by-type")}>ตามประเภทเอกสาร</button></div></div>}
+      {detailed && <div className="comparison-section-head"><div role="tablist" aria-label="มุมมองการเปรียบเทียบ" className="comparison-tabs"><button role="tab" aria-selected={display.view === "overall"} onClick={()=>display.update("view","overall")}>สรุปผล</button><button role="tab" aria-selected={display.view === "by-type"} onClick={()=>display.update("view","by-type")}>ตามประเภทเอกสาร</button></div><Link className="button secondary small" href="/analytics/calibration">ความเชื่อมั่นเทียบความถูกต้อง</Link></div>}
       {error && (
         <div className="error-banner" role="alert">
           ไม่สามารถโหลดผลเปรียบเทียบได้: {error}{" "}

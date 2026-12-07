@@ -1488,3 +1488,26 @@ h3 {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* REQ-12 confidence vs correctness */
+.calibration-list{display:grid;gap:16px}
+.calibration-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.calibration-head h2{font-size:1rem;font-weight:700;margin:0}
+.calibration-status{border-radius:999px;padding:2px 10px;font-size:.75rem;font-weight:600;border:1px solid}
+.calibration-status.ok{background:#ecfdf5;border-color:#6ee7b7;color:#065f46}
+.calibration-status.descriptive{background:#fffbeb;border-color:#fcd34d;color:#92400e}
+.calibration-kind,.calibration-reasons{font-size:.8rem;color:#475569;margin:4px 0}
+.calibration-reasons{padding-left:1.2rem;list-style:disc}
+.calibration-quadrants,.calibration-bins{border-collapse:collapse;font-size:.8rem;margin:8px 0}
+.calibration-quadrants caption,.calibration-bins caption{caption-side:top;text-align:left;color:#475569;padding-bottom:4px}
+.calibration-quadrants th,.calibration-quadrants td,.calibration-bins th,.calibration-bins td{border:1px solid #e2e8f0;padding:4px 10px;text-align:right}
+.calibration-quadrants th[scope=row],.calibration-bins td:first-child{text-align:left}
+.calibration-quadrants td.risk{background:#fef2f2;color:#991b1b;font-weight:700}
+.calibration-metrics{display:flex;flex-wrap:wrap;gap:8px 24px;font-size:.85rem;margin:8px 0}
+.calibration-metrics dt{color:#475569;font-size:.75rem}
+.calibration-metrics dd{margin:0;font-weight:600}
+.calibration-diagram-row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.calibration-diagram{width:240px;max-width:100%;height:auto;flex:none}
+.calibration-policy{border-top:1px solid #e2e8f0;margin-top:8px;padding-top:8px;font-size:.85rem}
+.calibration-policy h3{font-size:.85rem;font-weight:700;margin:0 0 4px}
+.calibration-notes p{font-size:.85rem;margin:2px 0}

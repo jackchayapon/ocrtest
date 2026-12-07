@@ -28,7 +28,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const workflow = pathname.startsWith("/workflow/");
   const section =
     links.find((l) => l.href === pathname)?.label ??
-    (pathname === "/logs" ? "บันทึกระบบ" : workflow ? "ทดสอบ OCR" : detail ? "รายละเอียดชุดทดสอบ" : pathname === "/settings/pipelines" ? "ตั้งค่า Pipeline" : pathname === "/analytics/errors" ? "วิเคราะห์ข้อผิดพลาด OCR" : "ไม่พบหน้า");
+    (pathname === "/logs" ? "บันทึกระบบ" : workflow ? "ทดสอบ OCR" : detail ? "รายละเอียดชุดทดสอบ" : pathname === "/settings/pipelines" ? "ตั้งค่า Pipeline" : pathname === "/analytics/errors" ? "วิเคราะห์ข้อผิดพลาด OCR" : pathname === "/analytics/calibration" ? "ความเชื่อมั่นเทียบความถูกต้อง" : "ไม่พบหน้า");
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">

@@ -62,6 +62,7 @@ class BenchmarkRepository:
     def cases(
         self, filters: BenchmarkFilters, limit: int | None = None, offset: int = 0, *, runs_only=False,
         analytics=False, summary=False, texts=False, test_case_id=None, latest=False, compact=False,
+        confidences=False,
     ) -> list[TestCase]:
         query = select(TestCase)
         if summary:
@@ -109,6 +110,8 @@ class BenchmarkRepository:
             if texts:
                 run_columns += [PipelineRun.raw_text, PipelineRun.final_text]
                 field_columns += [OCRField.ocr_text]
+            if confidences:  # REQ-12 calibration only; the other analytics never load it
+                field_columns += [OCRField.confidence]
             query = query.options(
                 load_only(TestCase.document_id, TestCase.page_number, TestCase.workflow,
                           TestCase.evaluation_mode, TestCase.document_gt_confirmed_at,

@@ -139,6 +139,24 @@ export const getAnalysisGroups = (dimension: "document-types" | "categories", fi
 export const getCategoryAnalytics = (filters?: QueryFilters) => request<CategoryAnalytics[]>(`/analytics/categories${query(filters)}`);
 export type ErrorGroup = { pipeline_id: string; error_type: string; ground_truth_unit: string | null; ocr_unit: string | null; count: number; test_case_count: number; cases: { id: string; document_id: string; filename: string; page_number: number | null; categories: string[] }[] };
 export const getErrorAnalysis = (params: URLSearchParams) => request<{ total: number; items: ErrorGroup[] }>(`/analytics/errors?${params}`);
+// REQ-12 confidence vs correctness (read-only). One population = pipeline × level × document type.
+export type CalibrationBin = { lower: number; upper: number; count: number; mean_confidence: number | null; accuracy: number | null };
+export type CalibrationPolicy = { target_risk: number; selection_count: number; evaluation_count: number; threshold: number | null; evaluation_coverage: number | null; evaluation_risk: number | null; evaluation_accepted: number | null; reason?: string };
+export type CalibrationPopulation = {
+  pipeline_id: string; pipeline_name: string; level: "field" | "result"; confidence_kind: string; document_type_id: string | null;
+  samples: number; with_confidence: number; without_confidence: number; correct: number; incorrect: number;
+  mean_confidence: number | null; accuracy: number | null;
+  quadrants: { hc_correct: number; hc_incorrect: number; lc_correct: number; lc_incorrect: number };
+  auto_accepted: number; high_confidence_error_rate: number | null; review_workload: number; review_coverage: number | null;
+  bins: CalibrationBin[]; risk_coverage: { threshold: number; accepted: number; coverage: number | null; risk: number | null }[];
+  established: boolean; not_established_reasons: string[]; held_out_policy: CalibrationPolicy | null;
+};
+export type CalibrationReport = {
+  contract_version: number; threshold: number; correctness: { definition: "exact" | "cer_at_most"; max_cer: number | null };
+  probabilistic: boolean; calibration_metrics_note: string; minimums: { samples: number; per_class: number; per_half: number };
+  populations: CalibrationPopulation[];
+};
+export const getCalibration = (params: URLSearchParams) => request<CalibrationReport>(`/analytics/calibration?${params}`);
 export const recomputeErrors = (id: string) => request<{ recomputed_runs: number }>(`/test-cases/${id}/errors/recompute`, { method: "POST" });
 export type DatasetSample = { document_type_id?: string | null; document_type_name?: string | null; id: string; test_case_id?: string; global_field_id?: string | null; field_index?: number | null; document_id: string; filename: string; page_number: number | null; roi: import("@/types").ROI; ground_truth_raw: string; updated_at: string; source_sha256: string | null; categories: string[]; source_available?: boolean };
 export const getDatasetSamples = (params: URLSearchParams) => request<{ total: number; items: DatasetSample[] }>(`/dataset/samples?${params}`);
