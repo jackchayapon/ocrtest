@@ -65,7 +65,7 @@ export default function FullImageAlignmentV2({saved,run,refs,busy,onConfirm,onCl
  const decisionOf=(box:string)=>current().get(box);
  const pending=result?.pending??[],unresolved=result?.unresolved??[];
  const attention=new Set([...pending.flatMap(p=>p.box_ids),...unresolved]);
- const viewer={imageUrl:assetUrl(saved.document.image_url),width:saved.document.width,height:saved.document.height,roi:null,onRoiChange:()=>{},boxes:[],selectedBoxId:null,onSelectBox:()=>{},allowRoi:false,showRoiDelete:false,regionMode:false,onRegionModeChange:()=>{},reviewMode:true,hideToolbar:false,combinedNavigation:true,fieldLabelsVisible:true};
+ const viewer={imageUrl:assetUrl(saved.document.image_url),width:saved.document.width,height:saved.document.height,roi:null,onRoiChange:()=>{},boxes:[],selectedBoxId:null,onSelectBox:()=>{},allowRoi:false,showRoiDelete:false,regionMode:false,onRegionModeChange:()=>{},reviewMode:true,hideToolbar:false,combinedNavigation:true}; // names start shown; the viewer's own toggle hides them (REQ-03)
  const boxLabel=(id:string)=>{const d=decisionOf(id);return d==='extra'?`DET ${boxNo(id)} · กรอบเกิน`:d?`DET ${boxNo(id)} → ${lines(d)}`:`DET ${boxNo(id)} · รอยืนยัน`;};
  return <section className="space-y-4" aria-label="จับคู่ตามสัญญาการประเมิน v2" data-testid="alignment-v2">
   <p className="rounded border border-indigo-300 bg-indigo-50 p-3 text-sm">สัญญาการประเมิน v2 · ระบบเสนอการจับคู่จาก<strong>ตำแหน่งกรอบเท่านั้น</strong> คนต้องยืนยันทุกข้อเสนอ · ข้อความ OCR ไม่ใช้ตัดสินการจับคู่ · การคำนวณ CER/WER ใช้สูตรเดิมของ v1</p>

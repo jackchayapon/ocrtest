@@ -82,6 +82,15 @@ test("v1 stays the default; v2 shows a geometric proposal that must be accepted 
   const confirm = editor.getByRole("button", { name: "ยืนยันการจับคู่ (สัญญา v2)", exact: true });
   await expect(confirm).toBeDisabled();
   await expect(editor.getByRole("region", { name: "กรอบ DET ของ Pipeline" }).locator("canvas").first()).toBeVisible();
+  // REQ-03: the names toggle works here as on every other viewer (it used to be stuck on).
+  const detViewer = editor.getByRole("region", { name: "กรอบ DET ของ Pipeline" }).getByTestId("document-viewer");
+  const names = detViewer.getByRole("button", { name: "แสดงชื่อ Field", exact: true });
+  await expect(names).toHaveAttribute("aria-pressed", "true");
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+  await expect(detViewer).toHaveAttribute("data-show-field-labels", "false");
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: "test-results/v2/proposal-pending.png", fullPage: true });
 
   await card.getByRole("button", { name: "ยอมรับข้อเสนอ", exact: true }).click();

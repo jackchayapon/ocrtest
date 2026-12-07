@@ -41,9 +41,9 @@ const LINES = 4; // and 4 px to each side along it (9 lines)
 export const CENTRE_TOLERANCE = 0.5;
 /** Accepted measured / expected stroke coverage. One of two adjacent strokes missing gives 0.5. */
 export const COVERAGE_RANGE: [number, number] = [0.7, 1.4];
-// The cached layer draws its non-scaling 1.25 px stroke at the bitmap's pixel ratio, so on
-// screen it is 1.25 * view scale wide (about 0.5 px at the fitted zoom of this page).
-const strokeWidth = (view: View) => 1.25 * view.scale;
+// REQ-02: the outline is 1.25 px on screen at every zoom (cached or drawn live). Until then the
+// cached layer drew it 1.25 * view scale wide: about 0.5 px at fit and several px zoomed in.
+const strokeWidth = (view: View) => (view.scale > 0 ? 1.25 : 0);
 
 export async function captureFrame(viewer: Locator): Promise<Frame> {
   const canvas = viewer.locator(".konvajs-content");
@@ -131,8 +131,9 @@ function measure(frame: Frame, probe: Probe, expectedCentre: number, byColour: b
  * `plain[i] === false` marks a Field whose outline is not the plain red one (it has Ground
  * Truth, or it is the selected Field): its strokes are only checked for presence.
  */
-export function auditOutlines(frame: Frame, boxes: Box[], options: { labelsVisible: boolean; plain?: boolean[]; page?: Raster }): Audit {
-  const { view } = frame, stroke = strokeWidth(view), findings: Finding[] = [];
+export function auditOutlines(frame: Frame, boxes: Box[], options: { labelsVisible: boolean; plain?: boolean[]; page?: Raster; stroke?: number }): Audit {
+  // `stroke` overrides the expected on-screen width, for stored frames from an older renderer.
+  const { view } = frame, stroke = options.stroke ?? strokeWidth(view), findings: Finding[] = [];
   const checked = boxes.map(() => 0);
   let numeric = 0, presenceOnly = 0, skipped = 0;
   // True when the page itself is strongly coloured where the stroke should be (the purple bar

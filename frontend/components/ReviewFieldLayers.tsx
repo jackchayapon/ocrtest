@@ -11,6 +11,11 @@ type Field={id:string;field_index:number;roi:ROI;placeholder?:boolean;label?:str
 type Props={fields:Field[];x:number;y:number;scale:number;selected?:string|null;showFields:boolean;showLabels:boolean;interactive:boolean;color?:string;missing:string[];errors:string[];mismatches:string[];onSelect?:(id:string)=>void;onHiddenLabels?:(count:number)=>void};
 type Drawing=Field&{color:string;error:boolean;label:string;parts:LabelParts};
 
+// REQ-02: outlines are 1.25 px on screen at every zoom. The width is given in page units
+// (1.25 / zoom) rather than with strokeScaleEnabled=false, because a cached group draws a
+// non-scaling stroke into its bitmap at page scale, which then grows with the zoom.
+const OUTLINE=1.25;
+
 // The base canvas has no selection dependency. Konva retains its nodes while
 // selection changes redraw only the small, non-interactive highlight layer.
 const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabels,interactive,onSelect,onHidden}:{fields:Drawing[];x:number;y:number;scale:number;showFields:boolean;showLabels:boolean;interactive:boolean;onSelect:(id:string)=>void;onHidden:(count:number)=>void}){
@@ -23,7 +28,11 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
   if(bounds.width<=0||bounds.height<=0)return;
   // Cache at display resolution, bounded for large scans. Translation is
   // deliberately absent from dependencies: dragging reuses scene + hit maps.
-  const ratio=Math.min(scale*(window.devicePixelRatio||1),2,8192/bounds.width,8192/bounds.height,Math.sqrt(4_000_000/(bounds.width*bounds.height)));
+  const screen=scale*(window.devicePixelRatio||1);
+  const ratio=Math.min(screen,2,8192/bounds.width,8192/bounds.height,Math.sqrt(4_000_000/(bounds.width*bounds.height)));
+  // REQ-02: a bitmap below screen resolution would be stretched, so its outlines would look thick
+  // and blurred when zoomed in. Then draw live instead: the zoomed view shows few Fields anyway.
+  if(ratio<screen*0.99){node.clearCache();return;}
   // Konva sizes the bitmap as (bounds * ratio) and the browser truncates that to whole pixels,
   // so without slack the last fraction of a pixel is cut off: the right-most (or bottom-most)
   // outline vanished whenever hidden names left the outlines as the outer bound. Two bitmap
@@ -33,7 +42,7 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
  },[fields,scale,showFields,showLabels,interactive]);
  return <Layer name="fixed-review-fields"><Group ref={group} x={x} y={y} scaleX={scale} scaleY={scale}>
   {fields.map(field=><Group key={field.id} name="global-layout-field" listening={interactive&&!field.placeholder} onClick={()=>onSelect(field.id)} onTap={()=>onSelect(field.id)}>
-   <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showFields||field.placeholder?field.color:undefined} strokeWidth={1.25} strokeScaleEnabled={false} dash={field.placeholder?[6/scale,3/scale]:field.error?[5/scale,3/scale]:undefined} fill={field.placeholder?'rgba(250,204,21,0.16)':'rgba(0,0,0,0)'}/>
+   <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showFields||field.placeholder?field.color:undefined} strokeWidth={OUTLINE/scale} dash={field.placeholder?[6/scale,3/scale]:field.error?[5/scale,3/scale]:undefined} fill={field.placeholder?'rgba(250,204,21,0.16)':'rgba(0,0,0,0)'}/>
    {showLabels&&showFields&&placements.get(field.id)&&<FieldLabel x={field.roi.x1} y={field.roi.y1} scale={scale} text={placements.get(field.id)!.text} inside={placements.get(field.id)!.inside} color={field.color}/>}
   </Group>)}
  </Group></Layer>;

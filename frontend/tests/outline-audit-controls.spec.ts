@@ -143,6 +143,28 @@ test("outline audit: accepts a correct render and reports every defect class", a
   expect(differencesOutside(good.hidden, third.hidden, [...base, stray], { labels: false }).different).toBe(0);
 });
 
+// REQ-02: outlines stay 1.25 px on screen when zoomed in. The renderer before REQ-02 drew them
+// 1.25 * zoom wide (1.9 px at 1.5x): coverage 1.5 times the expected width, reported as an extra
+// outline (accepted range 0.7-1.4). 1.5x still leaves whole Fields on the canvas to measure.
+test("outline audit: outlines keep their screen width when zoomed in", async ({ page, request }) => {
+  test.setTimeout(120000);
+  await render(page, request, base);
+  const viewer = page.getByTestId("document-viewer");
+  for (let i = 0; i < 12 && Number(await viewer.getAttribute("data-view-scale")) < 1.5; i++)
+    await viewer.getByRole("button", { name: "ซูมเข้า", exact: true }).click();
+  const frame = await captureFrame(viewer);
+  expect(frame.view.scale).toBeGreaterThanOrEqual(1.5);
+  // Only Fields wholly on the canvas (with room for the probes) are measured.
+  const { x, y, scale } = frame.view, margin = 8;
+  const visible = base.map((box, index) => ({ box, index })).filter(({ box }) =>
+    x + box.x1 * scale >= margin && y + box.y1 * scale >= margin && x + box.x2 * scale <= frame.width - margin && y + box.y2 * scale <= frame.height - margin);
+  expect(visible.length).toBeGreaterThanOrEqual(2);
+  const plain = plainFor(base);
+  const audit = auditOutlines(frame, visible.map((v) => v.box), { labelsVisible: false, plain: visible.map((v) => plain[v.index]), page: await loadRaster("public/sample-document.png") });
+  expect(describeFindings(audit)).toBe("");
+  expect(audit.numeric).toBeGreaterThanOrEqual(visible.filter((v) => plain[v.index]).length * 3);
+});
+
 test("outline audit: reports the outline that the cached layer used to cut off", async () => {
   // A real frame of the 80-Field grid with names hidden, captured before ReviewFieldLayers
   // gave its cached bitmap slack. The browser truncated that bitmap to whole pixels and the
@@ -151,7 +173,8 @@ test("outline audit: reports the outline that the cached layer used to cut off",
   // (the previous assertion) cannot see either; the audit must report exactly these edges.
   const frame = await frameFromFile("tests/fixtures/outline-right-edge-clipped.png", { scale: 0.3977272727272727, x: 92.63636363636365, y: 32 });
   const boxes = Array.from({ length: 80 }, (_, index) => cell(index));
-  const audit = auditOutlines(frame, boxes, { labelsVisible: false, plain: plainFor(boxes), page: await loadRaster("public/sample-document.png") });
+  // That renderer drew the outline 1.25 * zoom wide on screen (before REQ-02 made it 1.25 px).
+  const audit = auditOutlines(frame, boxes, { labelsVisible: false, plain: plainFor(boxes), page: await loadRaster("public/sample-document.png"), stroke: 1.25 * frame.view.scale });
   const reported = audit.findings.map((f) => `${f.field} ${f.edge}: ${f.problem}`).sort();
   expect(reported).toEqual([
     ...[8, 16, 24, 32, 40, 48, 56, 64, 72, 80].map((field) => `${field} right: outline missing`),

@@ -3,7 +3,7 @@ import { t } from "@/lib/i18n/th";
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { Group, Image as KonvaImage, Layer, Rect, Stage } from "react-konva";
-import type Konva from "konva";
+import Konva from "konva";
 import {
   Crop,
   Hand,
@@ -24,6 +24,10 @@ import ReviewFieldLayers from "./ReviewFieldLayers";
 import BoundingBoxLayer from "./BoundingBoxLayer";
 import TestRegionLayer from "./TestRegionLayer";
 import {usePreviewSource} from "@/lib/use-preview-source";
+
+// Konva 10 drags shapes with the left and the middle button by default. Only the left button
+// may move or resize a region; the middle button pans the document from anywhere (REQ-01).
+Konva.dragButtons = [0];
 
 export interface DocumentViewerProps {
   sharedView?: SharedDocumentView | null;
@@ -119,6 +123,8 @@ export default function DocumentViewer({
   const drawStartRef = useRef<Point | null>(null);
   const draftRoiRef = useRef<ROI | null>(null);
   const panStartRef = useRef<{ pointer: Point; view: View } | null>(null);
+  // Two-finger pinch: start distance and midpoint (stage pixels) with the view at that moment.
+  const pinchRef = useRef<{ distance: number; mid: Point; view: View } | null>(null);
   const [viewport, setViewport] = useState({ width: 600, height: 580 });
   const [viewportReady,setViewportReady]=useState(false);
   const [reviewHiddenLabels,setReviewHiddenLabels]=useState(0);
@@ -285,10 +291,35 @@ export default function DocumentViewer({
     };
   };
 
+  // Stage-relative positions of the first two touches of a touch event.
+  const touchPair = (evt: TouchEvent): [Point, Point] | null => {
+    const box = stageRef.current?.container().getBoundingClientRect();
+    if (!box || evt.touches.length < 2) return null;
+    const at = (t: Touch) => ({ x: t.clientX - box.left, y: t.clientY - box.top });
+    return [at(evt.touches[0]), at(evt.touches[1])];
+  };
+
   function startInteraction(
     event: Konva.KonvaEventObject<MouseEvent | TouchEvent>,
   ) {
-    if (!image || ("button" in event.evt && event.evt.button !== 0)) return;
+    if (!image) return;
+    const pair = "touches" in event.evt ? touchPair(event.evt) : null;
+    if (pair) {
+      // A second finger turns any drag or drawing in progress into a pinch; nothing more is edited.
+      event.evt.preventDefault();
+      stageRef.current?.find(".test-region").forEach((node) => { if (node.isDragging()) node.stopDrag(); });
+      drawStartRef.current = null; draftRoiRef.current = null; panStartRef.current = null; setDraftRoi(null);
+      pinchRef.current = { distance: Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) || 1, mid: { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 }, view };
+      return;
+    }
+    if ("button" in event.evt && event.evt.button === 1) {
+      // Middle-button drag pans from anywhere, also over Field boxes, and never edits a region.
+      event.evt.preventDefault();
+      const pointer = stageRef.current?.getPointerPosition();
+      if (pointer && !regionMode) panStartRef.current = { pointer, view };
+      return;
+    }
+    if ("button" in event.evt && event.evt.button !== 0) return;
     const point = getOriginalPoint();
     const pointer = stageRef.current?.getPointerPosition();
     if (!point || !pointer) return;
@@ -320,7 +351,19 @@ export default function DocumentViewer({
     }
   }
 
-  function moveInteraction() {
+  function moveInteraction(event?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
+    const pinch = pinchRef.current;
+    if (pinch && event && "touches" in event.evt) {
+      const pair = touchPair(event.evt);
+      if (!pair) return;
+      event.evt.preventDefault();
+      const scale = clamp(pinch.view.scale * Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) / pinch.distance, MIN_ZOOM, MAX_ZOOM);
+      const mid = { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 };
+      // The document point under the starting midpoint follows the fingers' midpoint.
+      const anchor = { x: (pinch.mid.x - pinch.view.x) / pinch.view.scale, y: (pinch.mid.y - pinch.view.y) / pinch.view.scale };
+      setView(constrainView({ scale, x: mid.x - anchor.x * scale, y: mid.y - anchor.y * scale }));
+      return;
+    }
     const point = getOriginalPoint();
     const pointer = stageRef.current?.getPointerPosition();
     if (!point || !pointer) return;
@@ -351,7 +394,12 @@ export default function DocumentViewer({
     }
   }
 
-  function finishInteraction() {
+  function finishInteraction(event?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
+    if (pinchRef.current) {
+      // Lifting one finger ends the pinch; the remaining finger does not start a pan or a drawing.
+      if (!event || !("touches" in event.evt) || event.evt.touches.length < 2) pinchRef.current = null;
+      return;
+    }
     const finalRoi = draftRoiRef.current;
     if (
       drawStartRef.current &&

@@ -92,8 +92,10 @@ export default function TestRegionLayer({
             y: clamp(local.y, 0, imageHeight - regionHeight),
           });
         }}
-        onMouseDown={(event) => { event.cancelBubble = true; }}
-        onTouchStart={(event) => { event.cancelBubble = true; }}
+        // Only the input that edits the box stops here (left button, one finger). The middle
+        // button and a second finger reach the viewer, which pans or pinch-zooms instead.
+        onMouseDown={(event) => { if (event.evt.button === 0) event.cancelBubble = true; }}
+        onTouchStart={(event) => { if (event.evt.touches.length < 2) event.cancelBubble = true; }}
         onDragEnd={(event) => {
           event.cancelBubble = true;
           commitShape();
