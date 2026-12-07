@@ -138,6 +138,9 @@ test("dragging from a Field with the middle button pans and does not edit it; a 
 
 test.describe("touch", () => {
   test.use({ hasTouch: true });
+  // Multi-touch is driven through Chromium DevTools (CDP); other engines cannot run these. They are
+  // reported as not run there, not as passed.
+  test.skip(({ browserName }) => browserName !== "chromium", "CDP touch input is Chromium-only");
   // A one-finger drag of the selected box edits it (control); the same drag turned into a pinch by
   // a second finger is cancelled: the box returns to its saved ROI and nothing is persisted.
   for (const pinch of [false, true]) test(`one-finger drag of the selected Field ${pinch ? "that becomes a pinch saves nothing" : "moves it (control)"}`, async ({ page }) => {
