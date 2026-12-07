@@ -42,9 +42,21 @@ test("names and outlines are independent; hidden outlines stay selectable; missi
   expect(d.markers).toHaveLength(0);
   expect(d.labels.some((t) => /02.*(ไม่มี GT|⚠)/.test(t))).toBe(true);
 
+  // WCAG 2.5.3 label in name: the visible text of each toggle is part of its accessible name in
+  // both states (the state itself is aria-pressed, not a changing label).
+  const labelInName = async () => {
+    for (const toggle of [names, outlines]) {
+      const visible = (await toggle.innerText()).trim(), name = await toggle.getAttribute("aria-label");
+      expect(visible.length).toBeGreaterThan(0);
+      expect(name).toContain(visible);
+    }
+  };
+  await labelInName();
+
   // Outlines off: names stay, strokes go, the Fields are still selectable.
   await outlines.click();
   await expect(outlines).toHaveAttribute("aria-pressed", "false");
+  await labelInName();
   await expect(viewer).toHaveAttribute("data-show-all-fields", "false");
   await expect.poll(async () => (await drawn(page)).strokes.every((s) => !s)).toBe(true);
   expect((await drawn(page)).labels).toHaveLength(3);
