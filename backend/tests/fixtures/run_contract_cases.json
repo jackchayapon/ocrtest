@@ -1,0 +1,268 @@
+{
+ "_comment": "Shared by backend/tests/test_run_contract_parity.py (MatrixService.run_contract) and frontend/tests/run-contract-parity.spec.ts (lib/evaluation-contract.ts). Both must give `expected` for every case.",
+ "cases": [
+  {
+   "name": "legacy test, v2 marker on the run is ignored",
+   "test": {
+    "workflow": "legacy",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "missing workflow counts as legacy",
+   "test": {
+    "workflow": null,
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": []
+   },
+   "expected": 1
+  },
+  {
+   "name": "whole document, v1 snapshot (no key)",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1
+    },
+    "fields": []
+   },
+   "expected": 1
+  },
+  {
+   "name": "whole document, v2 snapshot",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": []
+   },
+   "expected": 2
+  },
+  {
+   "name": "whole document, not evaluated",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "whole document ignores Field markers",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1
+    },
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "per Field, one confirmed v2 Field",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1
+      }
+     },
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 2
+  },
+  {
+   "name": "per Field, v2 only on an unconfirmed Field",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1
+      }
+     },
+     {
+      "confirmed_at": null,
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "per Field ignores the document marker",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1
+      }
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "per Field, no Fields",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": []
+   },
+   "expected": 1
+  },
+  {
+   "name": "per Field, confirmed Field without evaluation",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "per_field"
+   },
+   "run": {
+    "document_evaluation": null,
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": null
+     }
+    ]
+   },
+   "expected": 1
+  },
+  {
+   "name": "missing evaluation mode is treated as per Field",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": null
+   },
+   "run": {
+    "document_evaluation": {
+     "cer": 0.1,
+     "contract_version": 2
+    },
+    "fields": [
+     {
+      "confirmed_at": "2026-12-07T00:00:00Z",
+      "evaluation": {
+       "cer": 0.1,
+       "contract_version": 2
+      }
+     }
+    ]
+   },
+   "expected": 2
+  },
+  {
+   "name": "marker 3 is not v2",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "contract_version": 3
+    },
+    "fields": []
+   },
+   "expected": 1
+  },
+  {
+   "name": "marker given as text is not v2",
+   "test": {
+    "workflow": "global",
+    "evaluation_mode": "whole_document"
+   },
+   "run": {
+    "document_evaluation": {
+     "contract_version": "2"
+    },
+    "fields": []
+   },
+   "expected": 1
+  }
+ ]
+}
