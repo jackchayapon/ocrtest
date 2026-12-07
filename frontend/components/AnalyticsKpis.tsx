@@ -3,11 +3,16 @@ import { Stat } from "@/components/ConsoleUI";
 import { percent } from "@/components/MatrixTable";
 import type { AnalyticsSummary } from "@/types";
 
+/** Results scored under the other Evaluation Contract are left out, never averaged in: say so. */
+export function ContractCohortNotice({summary}: {summary: Pick<AnalyticsSummary, "contract_version" | "other_contract_results">}) {
+  const other = summary.other_contract_results ?? 0;
+  return other > 0 ? <p role="status" className="notice-banner" data-testid="contract-cohort-notice">
+    มี {other} ผลที่คำนวณด้วยสัญญาการประเมินคนละเวอร์ชัน (Evaluation Contract v{summary.contract_version === 2 ? 1 : 2}) จึงไม่นำมาเฉลี่ยรวมในหน้านี้ · หน้านี้แสดงเฉพาะ v{summary.contract_version ?? 1}</p> : null;
+}
+
 export default function AnalyticsKpis({summary}: {summary: AnalyticsSummary}) {
   const lowest = summary.lowest_cer, fastest = summary.fastest;
-  const other = summary.other_contract_results ?? 0;
-  return <>{other > 0 && <p role="status" className="notice-banner" data-testid="contract-cohort-notice">
-    มี {other} ผลที่คำนวณด้วยสัญญาการประเมินคนละเวอร์ชัน (Evaluation Contract v{summary.contract_version === 2 ? 1 : 2}) จึงไม่นำมาเฉลี่ยรวมในหน้านี้ · หน้านี้แสดงเฉพาะ v{summary.contract_version ?? 1}</p>}
+  return <><ContractCohortNotice summary={summary}/>
   <div className="stat-grid" aria-label="KPI ตามขอบเขตตัวกรองร่วม">
     <Stat label="ชุดทดสอบในขอบเขตนี้" value={summary.test_cases} note={`${summary.latest_results} ผล Pipeline ล่าสุด · รวมชุดที่ยังไม่รัน`} />
     <Stat label="ผล Pipeline ที่ประเมินแล้ว" value={summary.evaluated_results}

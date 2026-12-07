@@ -75,7 +75,10 @@ export function useComparisonDisplay() {
     mode,
     view: params.get("view") === "by-type" ? "by-type" : "overall",
     includeArchived: params.get("include_archived") === "1",
-    update: (key: "view" | "include_archived", value: string) => {
+    // Evaluation Contract cohort shown (v1 default). Results of the other contract are never
+    // averaged in; the page says how many were left out.
+    contract: (params.get("contract") === "2" ? 2 : 1) as 1 | 2,
+    update: (key: "view" | "include_archived" | "contract", value: string) => {
       const next = new URLSearchParams(window.location.search);
       if (value) next.set(key, value); else next.delete(key);
       window.history.replaceState(null, "", `${window.location.pathname}?${next}`);

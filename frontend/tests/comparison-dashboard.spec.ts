@@ -344,3 +344,42 @@ test("compact history waits for rich detail; true missing alignment stays neutra
  await page.route("**/api/test-cases/*",r=>r.fulfill({json:compact}));await page.reload();
  await expect(page.locator(".comparison-four")).toContainText("ไม่สามารถสร้างรายละเอียด alignment สำหรับผลนี้ได้");await expect(page.locator(".comparison-four .alignment-summary")).toHaveCount(0);await expect(page.locator(".comparison-four [data-alignment-kind]")).toHaveCount(0);await expect(page.locator(".comparison-four footer").first()).toContainText("75.0%");
 });
+
+// Check 5 / Contract V2: the dashboard shows one Evaluation Contract cohort at a time. v1 is the
+// default and its requests are unchanged; v2 is chosen explicitly, kept in the URL, and sent as
+// contract_version=2. Results of the other contract are reported as left out, never averaged in,
+// and in the per-test table a run scored under the other contract shows no CER and is never the
+// row's lowest CER, even when its number is lower.
+test("Evaluation Contract cohort: one version at a time, never mixed in averages or per-test minima",async({page})=>{
+ await fixtures(page);
+ const cohortRequests:URL[]=[];page.on("request",r=>{const u=new URL(r.url());if(["/api/analytics/summary","/api/analytics/comparison","/api/matrix"].includes(u.pathname))cohortRequests.push(u);});
+ await page.route("**/api/analytics/summary*",r=>{const v=new URL(r.request().url()).searchParams.get("contract_version")==="2"?2:1;return r.fulfill({json:{history_cases:2,contract_version:v,other_contract_results:v===2?4:1}});});
+ const c=sample("cohort-row");
+ c.runs=[{...c.runs[0],id:"run-v1",pipeline_id:ids[0],status:"success",metrics:{cer:.05,wer:1,exact_match:false}},
+  {...c.runs[0],id:"run-v2",pipeline_id:ids[1],status:"success",metrics:{cer:.01,wer:1,exact_match:false},document_evaluation:{...evaluation,cer:.01,prediction:"x",mode:"whole_document",evaluated_at:"2026-12-07T00:00:00Z",contract_version:2}}];
+ await page.route("**/api/history*",r=>r.fulfill({json:[c]}));
+ await page.goto("/matrix?mode=detailed");
+ const select=page.getByRole("combobox",{name:"สัญญาการประเมิน",exact:true}),notice=page.getByTestId("contract-cohort-notice");
+ await expect(select).toHaveValue("1");
+ await expect(notice).toHaveText(/มี 1 ผล.*Evaluation Contract v2.*ไม่นำมาเฉลี่ยรวม.*แสดงเฉพาะ v1/);
+ expect(cohortRequests.length).toBeGreaterThan(0);for(const u of cohortRequests)expect(u.searchParams.has("contract_version")).toBe(false);
+ const openTable=async()=>{const summary=page.locator("details>summary").filter({hasText:"เปรียบเทียบรายชุดทดสอบ"});if(!await summary.locator("..").evaluate(e=>e.hasAttribute("open")))await summary.click();return page.getByRole("table",{name:"เปรียบเทียบรายชุดทดสอบ"}).locator("tbody tr");};
+ let row=await openTable();
+ await expect(row.locator("td").nth(2)).toContainText("ประเมินด้วย Evaluation Contract v2 · ไม่เทียบในมุมมองนี้");
+ await expect(row.locator("td").nth(2)).not.toContainText("1.0%");
+ await expect(row.locator(".comparison-cer-best")).toHaveCount(1);await expect(row.locator("td").nth(1)).toHaveClass(/comparison-cer-best/);
+ // v2 cohort: chosen explicitly, sent to every dashboard request, kept in the URL.
+ cohortRequests.length=0;
+ await select.selectOption("2");
+ await expect.poll(()=>new URL(page.url()).searchParams.get("contract")).toBe("2");
+ await expect(notice).toHaveText(/มี 4 ผล.*Evaluation Contract v1.*แสดงเฉพาะ v2/);
+ expect(cohortRequests.length).toBeGreaterThan(0);for(const u of cohortRequests)expect(u.searchParams.get("contract_version")).toBe("2");
+ row=await openTable();
+ await expect(row.locator("td").nth(1)).toContainText("ประเมินด้วย Evaluation Contract v1 · ไม่เทียบในมุมมองนี้");
+ await expect(row.locator("td").nth(2)).toHaveClass(/comparison-cer-best/);
+ await page.reload();
+ await expect(select).toHaveValue("2");await expect(notice).toContainText("แสดงเฉพาะ v2");
+ await select.selectOption("1");
+ await expect.poll(()=>new URL(page.url()).searchParams.has("contract")).toBe(false);
+ await expect(notice).toContainText("แสดงเฉพาะ v1");
+});

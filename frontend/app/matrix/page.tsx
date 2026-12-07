@@ -9,6 +9,7 @@ import {currentComparisonNames} from "@/lib/comparison-identity";
 import {ByType} from "@/components/ComparisonDecision";
 import { ComparisonHero, PipelineRanking, DocumentTypeWinners, PipelineSideBySide } from "@/components/ComparisonDashboard";
 import { ComparisonSummary } from "@/components/ComparisonSummary";
+import { ContractCohortNotice } from "@/components/AnalyticsKpis";
 import type {Comparison} from "@/types/comparison";
 import { pipelineLabel, userError } from "@/lib/i18n/th";
 import type {
@@ -22,12 +23,12 @@ import {
   LoadingState,
   EmptyState,
 } from "@/components/ConsoleUI";
-type Dashboard = { revision: number; error: string; summary: AnalyticsSummary | null; decision: Comparison | null; configs: PipelineConfig[]; matrix: MatrixRow[] };
+type Dashboard = { revision: number; contract: 1 | 2; error: string; summary: AnalyticsSummary | null; decision: Comparison | null; configs: PipelineConfig[]; matrix: MatrixRow[] };
 type HistoryPage = { key: string; error: string; cases: TestCase[]; hasNext: boolean };
 export default function MatrixPage() {
   const display = useComparisonDisplay();
-  const detailed = display.mode === "detailed";
-  const [dashboard, setDashboard] = useState<Dashboard>({ revision: -1, error: "", summary: null, decision: null, configs: [], matrix: [] });
+  const detailed = display.mode === "detailed", contract = display.contract;
+  const [dashboard, setDashboard] = useState<Dashboard>({ revision: -1, contract: 1, error: "", summary: null, decision: null, configs: [], matrix: [] });
   const [history, setHistory] = useState<HistoryPage>({ key: "", error: "", cases: [], hasNext: false });
   const [chosenPair,setChosenPair]=useState<[string,string]|null>(null);
   const [offset, setOffset] = useState(0),
@@ -43,24 +44,27 @@ export default function MatrixPage() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    Promise.all([getAnalyticsDashboard({}, controller.signal), getPipelines()])
+    // One Evaluation Contract cohort per load. v1 is the server default, so a v1 request is
+    // unchanged; results of the other contract are counted separately, never averaged in.
+    const cohort = contract === 2 ? { contract_version: 2 as const } : {};
+    Promise.all([getAnalyticsDashboard(cohort, controller.signal), getPipelines()])
       .then(async ([s, config]) => {
         if (!active) return;
         // Older servers ignore dashboard=true. Keep rolling-version compatibility.
         const [d, m] = s.comparison && s.matrix
           ? [s.comparison, s.matrix]
-          : await Promise.all([getComparison({}, false, controller.signal), getMatrix({}, controller.signal)]);
+          : await Promise.all([getComparison(cohort, false, controller.signal), getMatrix(cohort, controller.signal)]);
         // Current names/settings are authoritative. Historical identities retain their saved names.
-        if (active) setDashboard({ revision, error: "", summary: s, decision: currentComparisonNames(d,config), configs: config, matrix: m });
+        if (active) setDashboard({ revision, contract, error: "", summary: s, decision: currentComparisonNames(d,config), configs: config, matrix: m });
       })
       .catch((e) => {
-        if (active) setDashboard(current => ({ ...current, revision, error: userError(e.message) }));
+        if (active) setDashboard(current => ({ ...current, revision, contract, error: userError(e.message) }));
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [revision]);
+  }, [revision, contract]);
   // Detailed mode only: one page of history for the side-by-side examples and the per-test table.
   useEffect(() => {
     if (!detailed) return;
@@ -79,10 +83,13 @@ export default function MatrixPage() {
     };
   }, [detailed, offset, historyKey]);
   const { summary, decision, configs, matrix } = dashboard, { cases, hasNext } = history;
-  const loading = dashboard.revision !== revision || (detailed && history.key !== historyKey);
+  const loading = dashboard.revision !== revision || dashboard.contract !== contract || (detailed && history.key !== historyKey);
   // A failure belongs to the load that produced it; it is not shown while the next one runs.
   const error = loading ? "" : dashboard.error || (detailed ? history.error : "");
   const visible = cases;
+  // The per-test table shows each latest run's own CER. A run scored under the other contract is
+  // not shown as a number here and takes no part in the row's lowest-CER mark.
+  const inCohort = (run: ReturnType<typeof latestTestRun>) => (run?.document_evaluation?.contract_version === 2 ? 2 : 1) === contract;
   const selected = decision?.pipelines ?? [];
   const identities=decision?.pipelines??[];
   const defaults:[string,string]=[decision?.overall.recommendation??decision?.overall.ranking[0]?.pipeline_id??identities[0]?.pipeline_id??"",decision?.overall.ranking[1]?.pipeline_id??identities[1]?.pipeline_id??""];
@@ -94,7 +101,8 @@ export default function MatrixPage() {
   return (
     <div className="page-stack comparison-page">
       <div className="comparison-top"><div><h1>เปรียบเทียบ OCR Pipeline</h1><p>เปรียบเทียบ OCR Pipeline จากผลทดสอบบนเอกสารจริง</p></div></div>
-      <div className="comparison-section-head"><div role="tablist" aria-label="ระดับรายละเอียด" className="comparison-tabs"><button role="tab" aria-selected={!detailed} onClick={()=>display.setMode("summary")}>สรุป</button><button role="tab" aria-selected={detailed} onClick={()=>display.setMode("detailed")}>ละเอียด</button></div><button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button></div>
+      <div className="comparison-section-head"><div role="tablist" aria-label="ระดับรายละเอียด" className="comparison-tabs"><button role="tab" aria-selected={!detailed} onClick={()=>display.setMode("summary")}>สรุป</button><button role="tab" aria-selected={detailed} onClick={()=>display.setMode("detailed")}>ละเอียด</button></div><div className="comparison-head-actions"><label className="contract-select">สัญญาการประเมิน<select className="select" value={contract} onChange={(e)=>display.update("contract",e.target.value==="2"?"2":"")}><option value="1">Evaluation Contract v1 (ค่าเริ่มต้น)</option><option value="2">Evaluation Contract v2 (จับคู่ทั้งภาพ)</option></select></label><button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button></div></div>
+      {!loading && summary && <ContractCohortNotice summary={summary}/>}
       {detailed && <div className="comparison-section-head"><div role="tablist" aria-label="มุมมองการเปรียบเทียบ" className="comparison-tabs"><button role="tab" aria-selected={display.view === "overall"} onClick={()=>display.update("view","overall")}>สรุปผล</button><button role="tab" aria-selected={display.view === "by-type"} onClick={()=>display.update("view","by-type")}>ตามประเภทเอกสาร</button></div><Link className="button secondary small" href="/analytics/calibration">ความเชื่อมั่นเทียบความถูกต้อง</Link></div>}
       {error && (
         <div className="error-banner" role="alert">
@@ -155,7 +163,7 @@ export default function MatrixPage() {
                       </thead>
                       <tbody>
                         {visible.map((c) => {
-                          const best = testMinimumCer(c, selected.map(p => p.pipeline_id));
+                          const best = testMinimumCer(c, selected.map(p => p.pipeline_id).filter(id => inCohort(latestTestRun(c, id))));
                           return (
                           <tr key={c.id}>
                             <td>
@@ -174,13 +182,15 @@ export default function MatrixPage() {
                             </td>
                             {selected.map((p) => {
                               const r = latestTestRun(c, p.pipeline_id);
-                              const isBest = r?.status === "success" && isMinimumCer(r.metrics?.cer, best.minimum);
+                              const isBest = r?.status === "success" && inCohort(r) && isMinimumCer(r.metrics?.cer, best.minimum);
                               return (
                                 <td key={p.pipeline_id} className={isBest ? "comparison-cer-best" : r?.status === "error" ? "comparison-cer-error" : !r || r.metrics?.cer == null ? "comparison-cer-missing" : undefined}>
                                   {!r ? (
                                     <span className="muted">ยังไม่ทดสอบ</span>
                                   ) : r.status === "error" ? (
                                     <span className="badge error">ประมวลผลไม่สำเร็จ</span>
+                                  ) : !inCohort(r) ? (
+                                    <span className="muted" data-testid="other-contract-result">ประเมินด้วย Evaluation Contract v{contract === 2 ? 1 : 2} · ไม่เทียบในมุมมองนี้</span>
                                   ) : (
                                     <>
                                       <strong>

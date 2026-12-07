@@ -13,7 +13,7 @@ export type Category = { id: string; code: string; display_name: string };
 export type Metrics = { cer: number | null; wer: number | null; exact_match: boolean };
 export type OCRBox = { bbox: [number, number, number, number]; polygon?: [number, number][] | null; crop_bbox?: [number, number, number, number] | null; crop_polygon?: [number, number][] | null; text: string; confidence: number | null; det_confidence?: number | null; rec_confidence?: number | null };
 export type PipelineRun = {
-  document_evaluation?: (FieldComparison & {prediction: string; alignment_applied?: boolean; ground_truth_raw?: string; line_confidences?: (number|null)[]|null; mode: "whole_document"; evaluated_at: string; line_evaluations?: FieldComparison[]}) | null;
+  document_evaluation?: (FieldComparison & {prediction: string; alignment_applied?: boolean; ground_truth_raw?: string; line_confidences?: (number|null)[]|null; mode: "whole_document"; evaluated_at: string; contract_version?: number; line_evaluations?: FieldComparison[]}) | null;
   id: string; pipeline_id: string; pipeline_name: string; status: "success" | "error";
   raw_text: string | null; final_text: string | null; text: string | null; normalized_text: string | null;
   confidence: number | null; processing_time_ms: number | null; boxes: OCRBox[];
@@ -82,7 +82,7 @@ export type MatrixRow = {
   avg_gateway_time_ms?: number | null;
 };
 export type CategoryAnalytics = { code: string; display_name: string; test_cases: number; pipelines: MatrixRow[] };
-export type QueryFilters = { document_type_id?: string; category?: string; pipeline?: string; date_from?: string; date_to?: string; document?: string; limit?: number; offset?: number };
+export type QueryFilters = { document_type_id?: string; category?: string; pipeline?: string; date_from?: string; date_to?: string; document?: string; limit?: number; offset?: number; contract_version?: 1 | 2 };
 export type AnalyticsPipeline = { pipeline_id: string; pipeline_name: string; retired: boolean };
 export type AnalyticsSummary = {
   test_cases: number; history_cases: number; latest_results: number; evaluated_results: number;
