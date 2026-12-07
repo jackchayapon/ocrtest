@@ -51,7 +51,8 @@ function Editor({saved,run,text,seed,busy,onConfirm,onClear,onDirty}:Props&{run:
  const [result,setResult]=useState<SpatialResult|null>(null),[dirty,setDirty]=useState(false);
  const disabled=busy||working;
  const textOnly=!boxes.length||refs.some(r=>!r.roi);
- const assignments=overrides.length?overrides:(result?.matches.map(m=>({box_id:m.id,reference_id:m.reference_id}))??[]);
+ // A box that overlaps several GT Fields has no assignment until the user gives it one.
+ const assignments=overrides.length?overrides:(result?.matches.filter(m=>m.status!=='ambiguous').map(m=>({box_id:m.id,reference_id:m.reference_id}))??[]);
  const placeholders=boxes.length?refs.filter(r=>result?.rows.some(row=>row.id===r.id&&row.status==='missing')):[];
  useEffect(()=>{let cancelled=false;compareSpatial(saved.id,{run_id:run.id,references:refs,overrides,confirmed_gt:false}).then(value=>{
   if(!cancelled){setResult(value);setError('');}
@@ -61,7 +62,32 @@ function Editor({saved,run,text,seed,busy,onConfirm,onClear,onDirty}:Props&{run:
   if(!a||!b||a.box_id===b.box_id)return;
   // Only the pipeline box -> GT identity association changes. GT and both geometries are immutable.
   setOverrides(assignments.map(o=>o.box_id===a.box_id?{...o,reference_id:b.reference_id}:o.box_id===b.box_id?{...o,reference_id:a.reference_id}:o));
+  setOther('');setResult(null);setWorking(true);setDirty(true);onDirty(true);setAutoNote('');
+ }
+ const [autoNote,setAutoNote]=useState(''),[autoPending,setAutoPending]=useState(false);
+ function propose(next:SpatialOverride[]){
+  const order=new Map(boxes.map((b,i)=>[b.id,i]));
+  setOverrides([...next].sort((a,b)=>(order.get(a.box_id)??0)-(order.get(b.box_id)??0)));
   setOther('');setResult(null);setWorking(true);setDirty(true);onDirty(true);
+ }
+ // One box, one GT Field (or none): the same override a swap produces. GT and geometry are untouched.
+ function assign(boxId:string,referenceId:string|null){propose([...assignments.filter(o=>o.box_id!==boxId),{box_id:boxId,reference_id:referenceId}]);setAutoNote('');}
+ async function matchByPosition(){
+  // Asks the server's own matcher (no overrides) and proposes its pairing as Field IDs. Nothing is
+  // saved here: the proposal goes through the same check and the same confirm button as a manual swap.
+  // A box that overlaps several GT Fields is not guessed: it is left for the user to assign.
+  setWorking(true);setAutoNote('');setAutoPending(false);setError('');
+  try{
+   const auto=await compareSpatial(saved.id,{run_id:run.id,references:refs,overrides:[],confirmed_gt:false});
+   const next=auto.matches.filter(m=>m.status!=='ambiguous').map(m=>({box_id:m.id,reference_id:m.reference_id}));
+   const before=new Map(assignments.map(o=>[o.box_id,o.reference_id])),after=new Map(next.map(o=>[o.box_id,o.reference_id]));
+   const moved=auto.matches.filter(m=>before.has(m.id)!==after.has(m.id)||before.get(m.id)!==after.get(m.id)).length;
+   const pending=auto.ambiguous?` · เหลือ ${auto.ambiguous} กรอบที่ทับ GT มากกว่าหนึ่ง Field ต้องเลือก Field เอง`:'';
+   setAutoPending(!!auto.ambiguous);
+   if(!moved){setAutoNote(`การจับคู่ปัจจุบันตรงตามตำแหน่งอยู่แล้ว${pending}`);setWorking(false);return;}
+   propose(next);setActive(null);
+   setAutoNote(`จับคู่ตามตำแหน่งแล้ว เปลี่ยน Field ID ${moved} กรอบ${auto.extra?` · ${auto.extra} กรอบไม่ทับ GT ใดจึงไม่ถูกจับคู่`:''}${auto.missing?` · GT ${auto.missing} Field ไม่มีกรอบ`:''}${pending} — ${auto.ambiguous?'เลือก Field ให้ครบแล้วกดยืนยันเพื่อบันทึก':'ตรวจผลแล้วกดยืนยันเพื่อบันทึก'}`);
+  }catch(e){setError(e instanceof Error?e.message:'จับคู่ตามตำแหน่งไม่สำเร็จ');setWorking(false);}
  }
  const mismatches=new Set(refs.some(r=>r.roi)?result?.matches.filter(m=>!m.reference_id||!m.candidates.some(c=>c.reference_id===m.reference_id)).map(m=>m.id):[]);
  const wrongPair=result?.matches.some(m=>m.reference_id&&!m.candidates.some(c=>c.reference_id===m.reference_id));
@@ -102,13 +128,16 @@ function Editor({saved,run,text,seed,busy,onConfirm,onClear,onDirty}:Props&{run:
     <label>Pipeline Field แรก <select className="input" aria-label="Pipeline Field แรก" value={active??''} onChange={e=>{setActive(e.target.value);setOther('');}}><option value="">เลือกกรอบ Pipeline</option>{boxes.map((b,i)=><option key={b.id} value={b.id}>{boxLabel(b.id,i)}</option>)}</select></label>
     <label>สลับกับ Pipeline Field <select className="input" aria-label="สลับกับ Pipeline Field" value={other} onChange={e=>setOther(e.target.value)}><option value="">เลือกกรอบ Pipeline</option>{boxes.map((b,i)=><option key={b.id} disabled={b.id===active} value={b.id}>{boxLabel(b.id,i)}</option>)}</select></label>
     <button className="button secondary" disabled={disabled||!active||!other} onClick={swap}>สลับ Pipeline Field ID</button>
+    {!textOnly&&!needsPadding&&mismatches.size>0&&<button type="button" className="button secondary" title="ใช้ผลจับคู่กรอบ DET กับกรอบ GT ตามตำแหน่งของระบบเป็น Field ID ของทุกกรอบ ยังไม่บันทึกจนกว่าจะกดยืนยัน" onClick={matchByPosition}>จับคู่ตามตำแหน่งให้อัตโนมัติ</button>}
    </div>
+   {autoNote&&<p role="status" data-testid="alignment-auto-note" className={`rounded border p-2 text-sm ${autoPending?'border-amber-400 bg-amber-50':'border-indigo-300 bg-indigo-50'}`}>{autoNote}</p>}
    {placeholders.map(r=><div key={r.id} data-testid={`placeholder-${r.id}`} className="rounded border border-yellow-400 bg-yellow-50 p-3"><strong>Field {String(refs.indexOf(r)+1).padStart(2,'0')} · Field ว่าง · ล็อก</strong> <span className="rounded-full bg-yellow-200 px-2 py-1 text-xs">เติมกรอบว่าง</span><p>เพิ่มเพื่อเทียบตรงกับ GT เท่านั้น · ข้อความ OCR = ว่าง · สลับไม่ได้</p></div>)}
-   <div className="max-h-[50vh] overflow-auto space-y-2">{boxes.map((b,i)=>{const changed=assignments.find(o=>o.box_id===b.id)?.reference_id!==(refs[i]?.id??null);return <div key={b.id} className={`rounded border bg-white p-2 ${mismatches.has(b.id)?'border-red-500':'border-slate-200'}`}><button className="underline" onClick={()=>{setActive(b.id);setOther('');}}>{boxLabel(b.id,i)}</button> <span className={`inline-block rounded-full px-2 py-1 text-xs ${changed?'bg-indigo-100 text-indigo-800':'bg-slate-100 text-slate-600'}`}>{changed?'สลับแล้ว':'คงเดิม'}</span><p className="mt-2 break-words">{b.text||'(ไม่มีข้อความ)'}</p></div>;})}{refs.filter(r=>!r.roi).map(r=><p key={r.id}>GT Field {refs.indexOf(r)+1} · ไม่มีกรอบ — คง Field ไว้</p>)}</div>
+   <div className="max-h-[50vh] overflow-auto space-y-2">{boxes.map((b,i)=>{const current=assignments.find(o=>o.box_id===b.id),changed=current?.reference_id!==(refs[i]?.id??null);const candidates=textOnly?[]:result?.matches.find(m=>m.id===b.id)?.candidates??[];const chosen=!current?'':current.reference_id===null?'none':candidates.some(c=>c.reference_id===current.reference_id)?current.reference_id:'';return <div key={b.id} className={`rounded border bg-white p-2 ${mismatches.has(b.id)?'border-red-500':'border-slate-200'}`}><button className="underline" onClick={()=>{setActive(b.id);setOther('');}}>{boxLabel(b.id,i)}</button> <span className={`inline-block rounded-full px-2 py-1 text-xs ${!current&&result?'bg-amber-100 text-amber-900':changed?'bg-indigo-100 text-indigo-800':'bg-slate-100 text-slate-600'}`}>{!current&&result?'รอเลือก Field':changed?'สลับแล้ว':'คงเดิม'}</span><p className="mt-2 break-words">{b.text||'(ไม่มีข้อความ)'}</p>{candidates.length>1&&<label className="mt-2 block text-sm">กรอบนี้ทับ GT {candidates.length} Field — เลือก Field ที่จะเทียบ <select className="input" aria-label={`เลือก Field ให้กรอบ DET ${i+1}`} value={chosen} onChange={e=>{if(e.target.value)assign(b.id,e.target.value==='none'?null:e.target.value);}}>{chosen===''&&<option value="">ยังไม่ได้เลือก</option>}{candidates.map(c=><option key={c.reference_id} value={c.reference_id}>Field {String(refs.findIndex(r=>r.id===c.reference_id)+1).padStart(2,'0')}</option>)}<option value="none">ไม่จับคู่ (นับเป็นกรอบเกิน)</option></select><span className="mt-1 block text-xs text-slate-600">หนึ่งกรอบเทียบได้ Field เดียว Field ที่ไม่มีกรอบจะนับเป็นกรอบขาด</span></label>}</div>;})}{refs.filter(r=>!r.roi).map(r=><p key={r.id}>GT Field {refs.indexOf(r)+1} · ไม่มีกรอบ — คง Field ไว้</p>)}</div>
    {result&&<p role="status">กรอบขาด {result.missing} · กรอบเกิน {result.extra} · กรอบตำแหน่งไม่ตรง {mismatches.size}</p>}
-   <div className="flex flex-wrap gap-2"><button className="button primary" disabled={disabled||!result||(!textOnly&&(!!result.ambiguous||!!wrongPair))} onClick={async()=>{setWorking(true);try{await onConfirm(run.id,refs,assignments,textOnly);setDirty(false);onDirty(false);}catch(e){setError(e instanceof Error?e.message:'ยืนยันไม่สำเร็จ');}finally{setWorking(false);}}}>{textOnly?'ยืนยันเทียบข้อความเดิม (พิกัดไม่ครบ)':'ยืนยัน Field ID สำหรับ Pipeline นี้'}</button>
-    {dirty&&<button className="button secondary" onClick={()=>{setOverrides(initial());setResult(null);setWorking(true);setDirty(false);onDirty(false);}}>ยกเลิกการสลับ</button>}
-    {stored&&<button className="button secondary" onClick={async()=>{setWorking(true);try{await onClear(run.id);setOverrides(defaults());setResult(null);setDirty(false);onDirty(false);}catch(e){setError(String(e));setWorking(false);}}}>ล้างการยืนยัน</button>}
+   {!textOnly&&!!result?.ambiguous&&<p role="status" data-testid="alignment-unresolved" className="rounded border border-amber-400 bg-amber-50 p-2 text-sm">มี {result.ambiguous} กรอบที่ทับ GT มากกว่าหนึ่ง Field — เลือก Field ให้กรอบนั้นในรายการด้านบนก่อนยืนยัน</p>}
+   <div className="flex flex-wrap gap-2"><button className="button primary" disabled={disabled||!result||(!textOnly&&(!!result.ambiguous||!!wrongPair))} onClick={async()=>{setWorking(true);try{await onConfirm(run.id,refs,assignments,textOnly);setDirty(false);onDirty(false);setAutoNote('');}catch(e){setError(e instanceof Error?e.message:'ยืนยันไม่สำเร็จ');}finally{setWorking(false);}}}>{textOnly?'ยืนยันเทียบข้อความเดิม (พิกัดไม่ครบ)':'ยืนยัน Field ID สำหรับ Pipeline นี้'}</button>
+    {dirty&&<button className="button secondary" onClick={()=>{setOverrides(initial());setResult(null);setWorking(true);setDirty(false);onDirty(false);setAutoNote('');}}>ยกเลิกการสลับ</button>}
+    {stored&&<button className="button secondary" onClick={async()=>{setWorking(true);try{await onClear(run.id);setOverrides(defaults());setResult(null);setDirty(false);onDirty(false);setAutoNote('');}catch(e){setError(String(e));setWorking(false);}}}>ล้างการยืนยัน</button>}
    </div>
   </fieldset>
   </div>
