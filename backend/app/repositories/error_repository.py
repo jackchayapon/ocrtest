@@ -26,7 +26,7 @@ class ErrorRepository:
                 prediction = run.raw_text if filters.text_kind == 'raw' and run.raw_text is not None else run.final_text
                 texts = [(prediction, case.ground_truth_raw)]
             for prediction, truth in texts:
-                for event in error_breakdown(prediction or '', truth or ''):
+                for event in error_breakdown(prediction or '', truth or '', levels=(filters.error_level,)):
                     if event['error_level'] != filters.error_level or (filters.error_type and event['error_type'] != filters.error_type):
                         continue
                     key = (run.pipeline_id, event['error_type'], event['ground_truth_unit'], event['ocr_unit'])

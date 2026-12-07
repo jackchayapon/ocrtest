@@ -72,7 +72,41 @@ def levenshtein(reference: Sequence, prediction: Sequence) -> int:
 
 
 def _distance_row(reference: Sequence, prediction: Sequence) -> list[int]:
-    """Shared unit-cost recurrence for both metrics and alignment."""
+    """Last row of the unit-cost edit-distance table: D[len(reference)][j] for every prefix
+    prediction[:j]. Shared by metrics and alignment.
+
+    Bit-parallel form of the same recurrence (Hyyrö 2003, global distance): one column of
+    vertical differences is a Python int with one bit per reference unit, so a column costs a
+    few integer operations instead of len(reference) Python steps. The values are exactly those
+    of the textbook DP (`_distance_row_reference`, kept for the equivalence tests).
+    """
+    m = len(reference)
+    if not m:
+        return list(range(len(prediction) + 1))
+    match: dict = {}
+    for i, unit in enumerate(reference):
+        match[unit] = match.get(unit, 0) | (1 << i)
+    mask, last = (1 << m) - 1, 1 << (m - 1)
+    vp, vn, score, row = mask, 0, m, [m]
+    for unit in prediction:
+        x = match.get(unit, 0) | vn
+        d0 = (((x & vp) + vp) ^ vp) | x
+        hp = vn | (~(d0 | vp) & mask)
+        hn = d0 & vp
+        if hp & last:
+            score += 1
+        elif hn & last:
+            score -= 1
+        hp = ((hp << 1) | 1) & mask
+        hn = (hn << 1) & mask
+        vp = hn | (~(d0 | hp) & mask)
+        vn = hp & d0
+        row.append(score)
+    return row
+
+
+def _distance_row_reference(reference: Sequence, prediction: Sequence) -> list[int]:
+    """Textbook O(n·m) recurrence; the specification `_distance_row` must reproduce."""
     previous = list(range(len(prediction) + 1))
     for i, left in enumerate(reference, 1):
         current = [i]
@@ -152,15 +186,19 @@ def align_errors(
     )
 
 
-def error_breakdown(prediction: str, ground_truth: str) -> list[dict]:
+def error_breakdown(prediction: str, ground_truth: str, levels=("char", "word")) -> list[dict]:
+    """Aligned error events per level. `levels` only skips work: the events of a level are the
+    same whether or not the other level is computed."""
     reference, predicted = normalize_text(ground_truth), normalize_text(prediction)
+    units = {
+        "char": lambda: (character_text(reference), character_text(predicted)),
+        "word": lambda: (tokenize_words(reference), tokenize_words(predicted)),
+    }
     return [
         dict(error_level=level, **event)
-        for level, ref, pred in (
-            ("char", character_text(reference), character_text(predicted)),
-            ("word", tokenize_words(reference), tokenize_words(predicted)),
-        )
-        for event in align_errors(ref, pred)
+        for level in ("char", "word")
+        if level in levels
+        for event in align_errors(*units[level]())
     ]
 
 
