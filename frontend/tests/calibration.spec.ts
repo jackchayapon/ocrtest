@@ -104,3 +104,34 @@ test("an answer in an unexpected shape shows an error instead of breaking the pa
   await expect(page.getByRole("alert").filter({ hasText: "ข้อมูลจาก server" })).toHaveText("ข้อมูลจาก server ไม่อยู่ในรูปแบบที่หน้านี้รู้จัก");
   await expect(page.getByRole("heading", { level: 1, name: "ความเชื่อมั่นเทียบความถูกต้อง" })).toBeVisible();
 });
+
+// CAL-1: one population holds one unit of observation. Two populations of the same pipeline, level
+// and document type that differ only in what one sample is are two cards, each named by its unit.
+test("populations are separated and named by their unit of observation", async ({ page }) => {
+  const small = { samples: 5, with_confidence: 3, without_confidence: 2, correct: 3, incorrect: 0, established: false, not_established_reasons: ["มีตัวอย่างที่มีคะแนน 3 รายการ (ต้องมีอย่างน้อย 100)"] };
+  const seen = await mock(page, (url) => report([
+    population({ level: "result", unit: "document", unit_label: "1 ตัวอย่าง = ผลทั้งเอกสารของ 1 ชุดทดสอบ", ...small, correct: 0, incorrect: 3 }),
+    population({ level: "result", unit: "roi", unit_label: "1 ตัวอย่าง = ROI เดียวของ 1 ชุดทดสอบแบบเดิม", ...small, without_confidence_reasons: { missing: 1, invalid: 1 } }),
+    population({ level: "field", unit: "full_image_field", unit_label: "1 ตัวอย่าง = 1 หน้าที่ส่งเป็น Field เดียว (ส่งรูปเต็ม)", ...small }),
+    population({ level: "field", unit: "field", unit_label: "1 ตัวอย่าง = 1 Field ที่ครอปจากเอกสาร" }),
+  ].filter((p) => !url.searchParams.get("unit") || (p as { unit?: string }).unit === url.searchParams.get("unit"))));
+  await page.goto("/analytics/calibration");
+  const cards = page.getByTestId("calibration-population");
+  await expect(cards).toHaveCount(4);
+  await expect(cards.getByRole("heading", { level: 2 })).toHaveText([
+    /Alpha · ทั้งเอกสาร · ใบแจ้งหนี้/, /Alpha · ROI เดียว \(แบบเดิม\) · ใบแจ้งหนี้/, /Alpha · Field เดียวทั้งหน้า \(ส่งรูปเต็ม\) · ใบแจ้งหนี้/, /Alpha · ราย Field · ใบแจ้งหนี้/]);
+  expect(await cards.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-unit")))).toEqual(["document", "roi", "full_image_field", "field"]);
+  await expect(cards.nth(1).getByTestId("calibration-unit")).toHaveText("1 ตัวอย่าง = ROI เดียวของ 1 ชุดทดสอบแบบเดิม");
+  // Why a sample has no score is shown only when some stored value was unusable.
+  await expect(cards.nth(1).getByTestId("calibration-invalid")).toHaveText(/ไม่ได้ส่งมา 1 · ค่าไม่อยู่ในช่วง 0–1 1/);
+  await expect(cards.nth(0).getByTestId("calibration-invalid")).toHaveCount(0);
+  // The unit is a filter of its own and is sent as chosen.
+  await page.getByLabel("หน่วยตัวอย่าง").selectOption("roi");
+  await expect(cards).toHaveCount(1);
+  expect(seen.calibration.at(-1)!.get("unit")).toBe("roi");
+  await expect(cards.getByRole("heading", { level: 2 })).toHaveText(/ROI เดียว \(แบบเดิม\)/);
+  expect(seen.writes).toBe(0);
+  await page.getByLabel("หน่วยตัวอย่าง").selectOption("");
+  await expect(cards).toHaveCount(4);
+  await page.screenshot({ path: "test-results/calibration/units.png", fullPage: true });
+});

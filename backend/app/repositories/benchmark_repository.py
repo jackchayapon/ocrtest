@@ -110,16 +110,21 @@ class BenchmarkRepository:
             if texts:
                 run_columns += [PipelineRun.raw_text, PipelineRun.final_text]
                 field_columns += [OCRField.ocr_text]
-            if confidences:  # REQ-12 calibration only; the other analytics never load it
+            case_columns, document_columns, layout_columns = [], [], []
+            if confidences:  # REQ-12 calibration only; the other analytics never load these
                 field_columns += [OCRField.confidence]
+                # What one sample is (a cropped Field, a full page, a legacy ROI): the geometry says.
+                case_columns = [TestCase.roi, TestCase.page_width, TestCase.page_height]
+                document_columns = [Document.width, Document.height]
+                layout_columns = [GlobalField.roi]
             query = query.options(
                 load_only(TestCase.document_id, TestCase.page_number, TestCase.workflow,
                           TestCase.evaluation_mode, TestCase.document_gt_confirmed_at,
-                          TestCase.ground_truth_raw, TestCase.status, raiseload=True),
+                          TestCase.ground_truth_raw, TestCase.status, *case_columns, raiseload=True),
                 selectinload(TestCase.document).load_only(Document.filename, Document.document_type_id,
-                                                        raiseload=True).raiseload(Document.business_type),
+                    *document_columns, raiseload=True).raiseload(Document.business_type),
                 selectinload(TestCase.global_fields).load_only(GlobalField.ground_truth_raw,
-                    GlobalField.confirmed_at, raiseload=True),
+                    GlobalField.confirmed_at, *layout_columns, raiseload=True),
                 selectinload(TestCase.runs).load_only(*run_columns, raiseload=True),
                 selectinload(TestCase.runs).selectinload(PipelineRun.fields).load_only(*field_columns, raiseload=True),
                 selectinload(TestCase.runs).selectinload(PipelineRun.metric_records).load_only(

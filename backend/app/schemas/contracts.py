@@ -239,11 +239,12 @@ class ErrorFilters(BaseModel):
 
 
 class CalibrationFilters(BaseModel):
-    """REQ-12 confidence vs correctness. One population = pipeline x level x document type."""
+    """REQ-12 confidence vs correctness. One population = pipeline x unit of observation x document type."""
     pipeline: str | None = Field(default=None, max_length=50)
     category: str | None = Field(default=None, max_length=50)
     document_type_id: UUID | None = None
     level: Literal["field", "result"] | None = None
+    unit: Literal["field", "full_image_field", "document", "roi"] | None = None
     contract_version: int = Field(default=1, ge=1, le=2)  # same cohort rule as BenchmarkFilters
     # No universal threshold is asserted: the user sets it; 0.9 is only the starting value.
     threshold: float = Field(default=0.9, ge=0, le=1)

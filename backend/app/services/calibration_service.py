@@ -10,16 +10,26 @@ What the stored confidences are (see app/pipelines/normalizers.py and integratio
   calibrated probability. So ECE and Brier score are not computed: they would read a heuristic
   score as a probability. Reliability bins are shown as description only.
 
-Populations are never mixed: one population is one pipeline x one confidence level x one
+Populations are never mixed: one population is one pipeline x one unit of observation x one
 document type, inside one Evaluation Contract cohort (the request picks the cohort). Samples come
 from the same eligible, latest, scored results as every other analytics page.
+
+The unit of observation is what one sample is (``UNITS``). A score and its correctness mean
+different things for a cropped Field, for a whole page sent as one Field, for a whole document and
+for a legacy single ROI: the amount of text differs, so does how often "everything right" is
+reached. They used to share the two "levels" (field / result); a bin then mixed units of different
+difficulty. The level is still reported and can still be filtered, but never defines a population.
+Remaining difference inside "document": a whole-document result of a multi-Field layout (several
+crops) and of a full page (one request) are both one document against its whole Ground Truth.
 
 Nothing here approves a result or changes Ground Truth; it only reads.
 """
 import hashlib
+import math
 from collections import defaultdict
 
 from app.schemas.contracts import BenchmarkFilters
+from app.services.full_image_alignment import is_full_image
 from app.services.matrix_service import MatrixService
 
 BINS = 10
@@ -32,6 +42,33 @@ LEVELS = {
     "field": "คะแนน recognition ของ Field (ค่าเฉลี่ยคะแนนบรรทัดที่ pipeline ส่งมา)",
     "result": "คะแนนของผลทั้งชุด (ค่าเฉลี่ยคะแนนบรรทัดทั้งเอกสารหรือทั้ง ROI)",
 }
+
+
+# unit -> (confidence level, what one sample is)
+UNITS = {
+    "field": ("field", "1 ตัวอย่าง = 1 Field ที่ครอปจากเอกสาร"),
+    "full_image_field": ("field", "1 ตัวอย่าง = 1 หน้าที่ส่งเป็น Field เดียว (ส่งรูปเต็ม)"),
+    "document": ("result", "1 ตัวอย่าง = ผลทั้งเอกสารของ 1 ชุดทดสอบ"),
+    "roi": ("result", "1 ตัวอย่าง = ROI เดียวของ 1 ชุดทดสอบแบบเดิม"),
+}
+
+
+def unit_of(case):
+    """What one calibration sample of this test case is."""
+    if case.workflow == "global":
+        if case.evaluation_mode == "per_field":
+            return "full_image_field" if is_full_image(case) else "field"
+        return "document"
+    return "roi" if case.roi else "document"
+
+
+def usable(confidence):
+    """"ok", or why a stored confidence is not a sample: nothing is repaired or invented."""
+    if confidence is None:
+        return "missing"
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence):
+        return "invalid"
+    return "ok" if 0 <= confidence <= 1 else "invalid"
 
 
 def is_correct(evaluation, definition, max_cer):
@@ -139,37 +176,41 @@ class CalibrationService:
             BenchmarkFilters(pipeline=filters.pipeline, category=filters.category,
                              document_type_id=filters.document_type_id),
             analytics=True, confidences=True)
-        populations = defaultdict(lambda: {"samples": [], "unavailable": 0, "names": set()})
+        populations = defaultdict(lambda: {"samples": [], "missing": 0, "invalid": 0, "names": set()})
         for case, run in service.latest(cases, filters.pipeline):
             if service.cohort_evaluation(case, run) is None:
                 continue
             doc_type = case.document.document_type_id if case.document else None
             half = held_out_half(case.id)
-            if case.workflow == "global" and case.evaluation_mode == "per_field":
-                level = "field"
+            unit = unit_of(case)
+            level = UNITS[unit][0]
+            if level == "field":
                 items = [(f.confidence, f.evaluation) for f in run.fields if f.confirmed_at and f.evaluation]
             else:
-                level = "result"
                 metric = next((m for m in run.metric_records if m.text_kind == "final"), None)
                 items = [(run.confidence, {"cer": metric.cer, "exact_match": metric.exact_match})]
-            if filters.level and level != filters.level:
+            if (filters.level and level != filters.level) or (filters.unit and unit != filters.unit):
                 continue
-            population = populations[(run.pipeline_id, level, doc_type)]
+            population = populations[(run.pipeline_id, level, unit, doc_type)]
             population["names"].add(run.pipeline_name or run.pipeline_id)
             for confidence, evaluation in items:
                 correct = is_correct(evaluation, definition, max_cer)
                 if correct is None:
                     continue
-                if confidence is None or not 0 <= confidence <= 1:
-                    population["unavailable"] += 1
-                else:
+                state = usable(confidence)
+                if state == "ok":
                     population["samples"].append((confidence, correct, half))
+                else:
+                    population[state] += 1
         items = []
-        for (pipeline_id, level, doc_type), population in sorted(populations.items(), key=lambda kv: tuple(v or "" for v in kv[0])):
+        for (pipeline_id, level, unit, doc_type), population in sorted(populations.items(), key=lambda kv: tuple(v or "" for v in kv[0])):
             items.append({
                 "pipeline_id": pipeline_id, "pipeline_name": sorted(population["names"])[0],
-                "level": level, "confidence_kind": LEVELS[level], "document_type_id": doc_type,
-                **analyse(population["samples"], population["unavailable"], threshold, target_risk),
+                "level": level, "confidence_kind": LEVELS[level], "unit": unit, "unit_label": UNITS[unit][1],
+                "document_type_id": doc_type,
+                **analyse(population["samples"], population["missing"] + population["invalid"], threshold, target_risk),
+                # Why a sample has no usable score: not sent, or not a number in [0, 1].
+                "without_confidence_reasons": {"missing": population["missing"], "invalid": population["invalid"]},
             })
         return {
             "contract_version": filters.contract_version,
@@ -177,5 +218,6 @@ class CalibrationService:
             "probabilistic": False,
             "calibration_metrics_note": "ไม่คำนวณ ECE/Brier: ไม่มี pipeline ใดระบุว่าคะแนนเป็นความน่าจะเป็นที่ calibrate แล้ว",
             "minimums": {"samples": MIN_SAMPLES, "per_class": MIN_PER_CLASS, "per_half": MIN_SPLIT},
+            "units": {unit: {"level": level, "label": label} for unit, (level, label) in UNITS.items()},
             "populations": items,
         }

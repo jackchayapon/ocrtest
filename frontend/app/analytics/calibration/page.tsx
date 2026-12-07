@@ -9,13 +9,15 @@ import { EmptyState, LoadingState, PageHeader } from "@/components/ConsoleUI";
 import DebugPanel from "@/components/DebugPanel";
 
 // REQ-12: confidence versus independently measured correctness. Read-only: nothing here approves
-// a result or changes Ground Truth. Each population (pipeline × level × document type) is shown
+// a result or changes Ground Truth. Each population (pipeline × unit of observation × document type) is shown
 // on its own; scores from different pipelines are never put on one scale.
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 // max_cer only applies to the "CER at most" definition.
 const queryOf = (f: Record<string, string>) =>
   new URLSearchParams(Object.entries(f).filter(([k, v]) => v && !(k === "max_cer" && f.correctness !== "cer_at_most")));
 const LEVEL: Record<string, string> = { field: "ราย Field", result: "ทั้งผลลัพธ์" };
+// The unit of observation of a population. A server that does not send it gets the level's name.
+const UNIT: Record<string, string> = { field: "ราย Field", full_image_field: "Field เดียวทั้งหน้า (ส่งรูปเต็ม)", document: "ทั้งเอกสาร", roi: "ROI เดียว (แบบเดิม)" };
 
 function Reliability({ bins }: { bins: api.CalibrationBin[] }) {
   const used = bins.filter((b) => b.count > 0 && b.mean_confidence != null && b.accuracy != null);
@@ -38,16 +40,16 @@ function Reliability({ bins }: { bins: api.CalibrationBin[] }) {
 function Population({ p, threshold, typeName }: { p: api.CalibrationPopulation; threshold: number; typeName: string }) {
   const q = p.quadrants;
   return (
-    <article className="panel panel-body calibration-population" data-testid="calibration-population" data-established={p.established}>
+    <article className="panel panel-body calibration-population" data-testid="calibration-population" data-established={p.established} data-unit={p.unit}>
       <header className="calibration-head">
-        <h2>{pipelineLabel(p.pipeline_id, p.pipeline_name)} · {LEVEL[p.level]} · {typeName}</h2>
+        <h2>{pipelineLabel(p.pipeline_id, p.pipeline_name)} · {(p.unit && UNIT[p.unit]) ?? LEVEL[p.level]} · {typeName}</h2>
         <span className={`calibration-status ${p.established ? "ok" : "descriptive"}`} data-testid="calibration-status">
           {p.established ? "ข้อมูลพอสำหรับดูรูปแบบ" : "เชิงพรรณนาเท่านั้น — ยังสรุปการ calibrate ไม่ได้"}
         </span>
       </header>
-      <p className="calibration-kind">{p.confidence_kind}</p>
+      <p className="calibration-kind">{p.confidence_kind}{p.unit_label && <> · <span data-testid="calibration-unit">{p.unit_label}</span></>}</p>
       {!p.established && <ul className="calibration-reasons">{p.not_established_reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
-      <p data-testid="calibration-counts">ตัวอย่าง {p.samples} · มีคะแนน {p.with_confidence} · <strong>ไม่มีคะแนน {p.without_confidence}</strong> (ไม่นับในการวิเคราะห์ ไม่สร้างคะแนนแทน) · ถูก {p.correct} · ผิด {p.incorrect}</p>
+      <p data-testid="calibration-counts">ตัวอย่าง {p.samples} · มีคะแนน {p.with_confidence} · <strong>ไม่มีคะแนน {p.without_confidence}</strong>{p.without_confidence_reasons && p.without_confidence_reasons.invalid > 0 && <span data-testid="calibration-invalid"> [ไม่ได้ส่งมา {p.without_confidence_reasons.missing} · ค่าไม่อยู่ในช่วง 0–1 {p.without_confidence_reasons.invalid}]</span>} (ไม่นับในการวิเคราะห์ ไม่สร้างคะแนนแทน) · ถูก {p.correct} · ผิด {p.incorrect}</p>
       {p.with_confidence > 0 && <>
         <table className="calibration-quadrants" data-testid="calibration-quadrants">
           <caption>เกณฑ์ {threshold.toFixed(2)}: คะแนน ≥ เกณฑ์ = ความเชื่อมั่นสูง</caption>
@@ -91,7 +93,7 @@ function Population({ p, threshold, typeName }: { p: api.CalibrationPopulation; 
 function Calibration() {
   const params = useSearchParams();
   const [filters, setFilters] = useState<Record<string, string>>({
-    pipeline: params.get("pipeline") ?? "", level: "", contract_version: params.get("contract_version") ?? "1",
+    pipeline: params.get("pipeline") ?? "", level: "", unit: "", contract_version: params.get("contract_version") ?? "1",
     document_type_id: "", threshold: "0.9", correctness: "exact", max_cer: "0.05", target_risk: "",
   });
   const [applied, setApplied] = useState(filters);
@@ -150,6 +152,9 @@ function Calibration() {
           <label>ระดับคะแนน<select className="select" value={filters.level} onChange={(e) => change("level", e.target.value)}>
             <option value="">ทุกระดับ (แยกกลุ่ม)</option><option value="field">ราย Field</option><option value="result">ทั้งผลลัพธ์</option>
           </select></label>
+          <label>หน่วยตัวอย่าง<select className="select" value={filters.unit} onChange={(e) => change("unit", e.target.value)}>
+            <option value="">ทุกหน่วย (แยกกลุ่ม)</option>{Object.entries(UNIT).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select></label>
           <label>ประเภทเอกสาร<select className="select" value={filters.document_type_id} onChange={(e) => change("document_type_id", e.target.value)}>
             <option value="">ทุกประเภท (แยกกลุ่ม)</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select></label>
@@ -168,7 +173,7 @@ function Calibration() {
       {error && <div className="error-banner" role="alert">{error}</div>}
       {loading && !data ? <LoadingState label="กำลังโหลดการวิเคราะห์ความเชื่อมั่น…" /> : data && !data.populations.length
         ? <EmptyState title="ยังไม่มีผลที่มีทั้งคะแนนและผลประเมิน" description="ต้องมีผล OCR ที่ยืนยัน Ground Truth และคำนวณผลประเมินแล้วในสัญญาการประเมินที่เลือก" />
-        : <div className="calibration-list" aria-busy={loading}>{data?.populations.map((p) => data && <Population key={`${p.pipeline_id}:${p.level}:${p.document_type_id}`} p={p} threshold={data.threshold} typeName={typeName(p.document_type_id)} />)}</div>}
+        : <div className="calibration-list" aria-busy={loading}>{data?.populations.map((p) => data && <Population key={`${p.pipeline_id}:${p.level}:${p.unit ?? ""}:${p.document_type_id}`} p={p} threshold={data.threshold} typeName={typeName(p.document_type_id)} />)}</div>}
     </div>
   );
 }

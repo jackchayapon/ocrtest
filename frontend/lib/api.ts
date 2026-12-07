@@ -146,7 +146,10 @@ export type CalibrationBin = { lower: number; upper: number; count: number; mean
 export type CalibrationPolicy = { target_risk: number; selection_count: number; evaluation_count: number; threshold: number | null; evaluation_coverage: number | null; evaluation_risk: number | null; evaluation_accepted: number | null; reason?: string };
 export type CalibrationPopulation = {
   pipeline_id: string; pipeline_name: string; level: "field" | "result"; confidence_kind: string; document_type_id: string | null;
+  // What one sample is. One population never holds two units (a cropped Field and a whole page are different things to score).
+  unit?: "field" | "full_image_field" | "document" | "roi"; unit_label?: string;
   samples: number; with_confidence: number; without_confidence: number; correct: number; incorrect: number;
+  without_confidence_reasons?: { missing: number; invalid: number };
   mean_confidence: number | null; accuracy: number | null;
   quadrants: { hc_correct: number; hc_incorrect: number; lc_correct: number; lc_incorrect: number };
   auto_accepted: number; high_confidence_error_rate: number | null; review_workload: number; review_coverage: number | null;
