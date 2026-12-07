@@ -4,7 +4,7 @@ import type Konva from 'konva';
 import {Group,Layer,Rect,RegularPolygon} from 'react-konva';
 import type {ROI} from '@/types';
 import FieldLabel from './FieldLabel';
-import {fullLabel,layoutLabels,type LabelParts} from '@/lib/field-label';
+import {fullLabel,labelRect,layoutLabels,markerPosition,MARKER_RADIUS,type LabelParts} from '@/lib/field-label';
 
 // label: optional caption for a field that is not a numbered Field (for example an unpaired box).
 type Field={id:string;field_index:number;roi:ROI;placeholder?:boolean;label?:string};
@@ -22,6 +22,12 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
  const group=useRef<Konva.Group>(null);
  const placements=useMemo(()=>layoutLabels(fields.map(f=>({id:f.id,x1:f.roi.x1,y1:f.roi.y1,x2:f.roi.x2,parts:f.parts})),scale),[fields,scale]);
  useEffect(()=>{onHidden(fields.length-placements.size);},[fields.length,placements,onHidden]);
+ // REQ-07 / VWR-4: where the triangle of each Field without GT goes when its name is not drawn.
+ // With names hidden nothing is in the way; with names shown it keeps clear of the drawn labels.
+ const markers=useMemo(()=>{
+  const drawn=showLabels?fields.flatMap(f=>{const p=placements.get(f.id);return p?[labelRect(f.roi,p,scale)]:[];}):[];
+  return new Map(fields.filter(f=>f.parts.missing&&!f.placeholder&&(!showLabels||!placements.get(f.id))).map(f=>[f.id,markerPosition(f.roi,drawn,scale)] as const));
+ },[fields,placements,scale,showLabels]);
  useLayoutEffect(()=>{
   const node=group.current;if(!node||!fields.length)return;
   const bounds=node.getClientRect({skipTransform:true});
@@ -41,12 +47,14 @@ const FixedLayer=memo(function FixedLayer({fields,x,y,scale,showFields,showLabel
   return()=>{node.clearCache();};
  },[fields,scale,showFields,showLabels,interactive]);
  return <Layer name="fixed-review-fields"><Group ref={group} x={x} y={y} scaleX={scale} scaleY={scale}>
+  {/* REQ-07: a Field without GT whose name is not drawn (names hidden, or this label left out
+      because it would cover another one) keeps a shape cue, not colour alone: a small triangle.
+      Drawn first, so labels lie over the marks and never the other way round; it stays drawn
+      when outlines are hidden. */}
+  <Group name="missing-gt-markers" listening={false}>{fields.map(field=>markers.get(field.id)&&<RegularPolygon key={field.id} name="missing-gt-marker" sides={3} radius={MARKER_RADIUS/scale} x={markers.get(field.id)!.x/scale} y={markers.get(field.id)!.y/scale} fill="#dc2626" stroke="#ffffff" strokeWidth={1/scale} listening={false}/>)}</Group>
   {fields.map(field=><Group key={field.id} name="global-layout-field" listening={interactive&&!field.placeholder} onClick={(event)=>{if(event.evt.button===0)onSelect(field.id);}} onTap={()=>onSelect(field.id)}>
    <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showFields||field.placeholder?field.color:undefined} strokeWidth={OUTLINE/scale} dash={field.placeholder?[6/scale,3/scale]:field.error?[5/scale,3/scale]:undefined} fill={field.placeholder?'rgba(250,204,21,0.16)':'rgba(0,0,0,0)'}/>
    {showLabels&&placements.get(field.id)&&<FieldLabel x={field.roi.x1} y={field.roi.y1} scale={scale} text={placements.get(field.id)!.text} inside={placements.get(field.id)!.inside} color={field.color}/>}
-   {/* REQ-07: with names hidden, a Field without GT keeps a shape cue (not colour alone): a small
-       triangle where its label would be. It stays drawn when outlines are hidden. */}
-   {!showLabels&&field.parts.missing&&!field.placeholder&&<RegularPolygon name="missing-gt-marker" sides={3} radius={6/scale} x={field.roi.x1+8/scale} y={Math.max(7/scale,field.roi.y1-9/scale)} fill="#dc2626" stroke="#ffffff" strokeWidth={1/scale} listening={false}/>}
   </Group>)}
  </Group></Layer>;
 });

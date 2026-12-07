@@ -60,19 +60,49 @@ const GAP = 2; // screen px kept clear between badges (the whole badge counts, n
  * the selected Field still shows its full label, and the viewer reports how many labels are
  * hidden until the user zooms in. Covering labels would make several numbers unreadable instead.
  */
+type ScreenRect = { x: number; y: number; w: number; h: number };
+const touches = (a: ScreenRect, b: ScreenRect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** The screen rectangle a badge takes (with the gap kept clear around it). */
+export function labelRect(box: { x1: number; y1: number }, placement: Placement, scale: number, measureText?: (text: string) => number): ScreenRect {
+  return {
+    x: box.x1 * scale, y: placement.inside ? box.y1 * scale : Math.max(0, box.y1 * scale - LABEL_OFFSET),
+    w: labelWidth(placement.text, measureText) + GAP, h: LABEL_HEIGHT + GAP,
+  };
+}
+
+/** Radius on screen of the triangle that marks a Field without Ground Truth whose label is not drawn. */
+export const MARKER_RADIUS = 6;
+
+/**
+ * Centre (screen px) of that triangle: above the box's top-left corner, the usual place, unless a
+ * drawn label of another Field is there; then the first inner corner of its own box that is free.
+ * Where boxes are packed closer than a badge no place is free: the one that a label covers least
+ * is taken (the viewer draws labels over the marks, so a mark never hides a Field's number).
+ */
+export function markerPosition(box: { x1: number; y1: number; x2: number; y2: number }, labels: ScreenRect[], scale: number): { x: number; y: number } {
+  const left = box.x1 * scale + 8, right = box.x2 * scale - 8, top = box.y1 * scale + 8, bottom = box.y2 * scale - 8;
+  const places = [{ x: left, y: Math.max(7, box.y1 * scale - 9) }, { x: left, y: top }, { x: right, y: top }, { x: left, y: bottom }, { x: right, y: bottom }];
+  const covered = (p: { x: number; y: number }) => Math.max(0, ...labels.map((label) =>
+    Math.max(0, Math.min(p.x + MARKER_RADIUS, label.x + label.w) - Math.max(p.x - MARKER_RADIUS, label.x))
+    * Math.max(0, Math.min(p.y + MARKER_RADIUS, label.y + label.h) - Math.max(p.y - MARKER_RADIUS, label.y))));
+  let best = places[0], least = covered(best);
+  for (const place of places.slice(1)) {
+    const area = covered(place);
+    if (area < least) { best = place; least = area; }
+  }
+  return best;
+}
+
 export function layoutLabels(boxes: LabelBox[], scale: number, measureText?: (text: string) => number): Map<string, Placement> {
-  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const placed: ScreenRect[] = [];
   const result = new Map<string, Placement>();
-  const collides = (r: { x: number; y: number; w: number; h: number }) =>
-    placed.some((p) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
+  const collides = (r: ScreenRect) => placed.some((p) => touches(r, p));
   const ordered = [...boxes].sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
   for (const box of ordered) {
     const fitted = fitLabel(box.parts, (box.x2 - box.x1) * scale, measureText), compact = compactLabel(box.parts);
     const texts = fitted === compact ? [compact] : [fitted, compact];
-    const rect = (text: string, inside: boolean) => ({
-      x: box.x1 * scale, y: inside ? box.y1 * scale : Math.max(0, box.y1 * scale - LABEL_OFFSET),
-      w: labelWidth(text, measureText) + GAP, h: LABEL_HEIGHT + GAP,
-    });
+    const rect = (text: string, inside: boolean) => labelRect(box, { text, inside }, scale, measureText);
     let chosen: Placement | null = null;
     for (const text of texts) {
       for (const inside of [false, true]) if (!chosen && !collides(rect(text, inside))) chosen = { text, inside };

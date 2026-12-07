@@ -36,7 +36,11 @@ test("Debug Mode is off by default, toggles by keyboard, persists and stays cons
   await expect(panel).toContainText("rp1");
   await expect(panel).toContainText("req-123");
   await expect(panel).toContainText("812");
-  await expect(page.getByTestId("debug-unavailable")).toContainText("ตรวจสิทธิ์");
+  // SEC-2: the note says what is true. The panel leaves raw responses out; the API does not.
+  const note = page.getByTestId("debug-unavailable");
+  await expect(note).toContainText("API ยังไม่มีการยืนยันตัวตนและตรวจสิทธิ์");
+  await expect(note).toContainText("ยังส่ง raw response มากับข้อมูล Test Case เหมือนเดิม");
+  await expect(note).not.toContainText("ยังปิดอยู่");
   expect(await page.evaluate(() => localStorage.getItem("ocrlab.debug-mode"))).toBe("on");
 
   await page.reload();

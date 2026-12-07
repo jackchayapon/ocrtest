@@ -42,7 +42,7 @@ export default function SafeDebugPanel({ saved, runs }: { saved: TestCase; runs:
     <>
       <DebugPanel title="ผล OCR และการจัดตำแหน่ง" groups={groups} />
       <p className="text-xs text-slate-500" data-testid="debug-unavailable">
-        Diagnostics ฝั่ง server ที่ต้องใช้สิทธิ์ (log ภายใน, raw response) ยังปิดอยู่จนกว่าจะมีระบบยืนยันตัวตนและตรวจสิทธิ์
+        หน้าจอนี้แสดงเฉพาะค่าที่อนุญาตไว้ และไม่แสดง log ภายในหรือ raw response ของ OCR นี่เป็นการเลือกแสดงผลของหน้าจอเท่านั้น: API ยังไม่มีการยืนยันตัวตนและตรวจสิทธิ์ และยังส่ง raw response มากับข้อมูล Test Case เหมือนเดิม ไม่ว่าจะเปิดหรือปิด Debug Mode
       </p>
     </>
   );
