@@ -23,6 +23,8 @@ interface TestRegionLayerProps {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 /** Node attribute set by the viewer to cancel an edit in progress without saving it. */
 export const EDIT_CANCELLED = "ocrlabEditCancelled";
+/** Node attribute that is true from dragstart until the drag's end has been handled. */
+export const EDIT_ACTIVE = "ocrlabEditActive";
 
 export default function TestRegionLayer({
   roi,
@@ -51,6 +53,7 @@ export default function TestRegionLayer({
   function commitShape() {
     const shape = shapeRef.current;
     if (!shape) return;
+    shape.setAttr(EDIT_ACTIVE, false);
     if (shape.getAttr(EDIT_CANCELLED)) {
       // The viewer cancelled this drag/resize (a second finger started a pinch): put the box
       // back where the saved ROI says and persist nothing.
@@ -108,6 +111,7 @@ export default function TestRegionLayer({
         // button and a second finger reach the viewer, which pans or pinch-zooms instead.
         onMouseDown={(event) => { if (event.evt.button === 0) event.cancelBubble = true; }}
         onTouchStart={(event) => { if (event.evt.touches.length < 2) event.cancelBubble = true; }}
+        onDragStart={() => { shapeRef.current?.setAttr(EDIT_ACTIVE, true); }}
         onDragEnd={(event) => {
           event.cancelBubble = true;
           commitShape();
@@ -131,6 +135,16 @@ export default function TestRegionLayer({
           anchorStroke="#6366f1"
           anchorStrokeWidth={1.5}
           padding={0}
+          // Konva's resize handles start a transform on any mouse button. Only the left button
+          // (and a finger, which has no button) edits the box: a middle or right press is stopped
+          // here before it can change anything, the box keeps its saved ROI, and the event still
+          // reaches the viewer, where the middle button pans.
+          onTransformStart={(event) => {
+            const button = (event.evt as { button?: unknown } | undefined)?.button;
+            if (typeof button !== "number" || button === 0) return;
+            shapeRef.current?.setAttr(EDIT_CANCELLED, true);
+            transformerRef.current?.stopTransform();
+          }}
           boundBoxFunc={(oldBox, newBox) => {
             const parent = shapeRef.current?.getParent();
             if (!parent) return oldBox;

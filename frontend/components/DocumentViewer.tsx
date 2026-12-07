@@ -24,7 +24,7 @@ import FieldLabel from "./FieldLabel";
 import {layoutLabels,STATUS_SYMBOL} from "@/lib/field-label";
 import ReviewFieldLayers from "./ReviewFieldLayers";
 import BoundingBoxLayer from "./BoundingBoxLayer";
-import TestRegionLayer, { EDIT_CANCELLED } from "./TestRegionLayer";
+import TestRegionLayer, { EDIT_ACTIVE, EDIT_CANCELLED } from "./TestRegionLayer";
 import {usePreviewSource} from "@/lib/use-preview-source";
 
 // Konva 10 drags shapes with the left and the middle button by default. Only the left button
@@ -305,7 +305,19 @@ export default function DocumentViewer({
   // Pinch zoom runs on native listeners (capture phase on the stage container): while Konva drags
   // a box it does not pass a second finger's touchstart to the Stage, so the pinch could not start.
   // The handlers are refreshed after every render (they read the current view) and called through a ref.
-  const pinchHandlers = useRef<{ start: (e: TouchEvent) => void; move: (e: TouchEvent) => void; end: (e: TouchEvent) => void } | null>(null);
+  const pinchHandlers = useRef<{ start: (e: TouchEvent) => void; move: (e: TouchEvent) => void; end: (e: TouchEvent) => void; cancel: (e: TouchEvent) => void } | null>(null);
+  // A box being dragged or resized goes back to its saved ROI and the edit is not persisted
+  // (TestRegionLayer reads EDIT_CANCELLED on drag/transform end). A drag that is only armed
+  // (finger down, not moved 3 px yet) is dropped, otherwise the next movement would start it and
+  // move the box (lib/konva-drag.ts).
+  const cancelEdits = () => {
+    cancelStageDrags(stageRef.current, EDIT_CANCELLED, ".test-region");
+    stageRef.current?.find("Transformer").forEach((node) => {
+      const transformer = node as Konva.Transformer;
+      if (transformer.isTransforming()) { transformer.nodes().forEach((n) => n.setAttr(EDIT_CANCELLED, true)); transformer.stopTransform(); }
+    });
+    drawStartRef.current = null; draftRoiRef.current = null; panStartRef.current = null; setDraftRoi(null);
+  };
   useLayoutEffect(() => { pinchHandlers.current = {
     start: (evt) => {
       const pair = touchPair(evt);
@@ -313,16 +325,8 @@ export default function DocumentViewer({
       evt.preventDefault();
       // Konva must not see the second finger: on a box it would arm another drag.
       evt.stopPropagation();
-      // A box being dragged or resized by the first finger goes back to its saved ROI: the
-      // cancelled edit is not persisted (TestRegionLayer reads EDIT_CANCELLED on drag/transform end).
-      // A drag that is only armed (finger down, not moved 3 px yet) is dropped, otherwise the
-      // pinch's first movement would start it and move the box (lib/konva-drag.ts).
-      cancelStageDrags(stageRef.current, EDIT_CANCELLED, ".test-region");
-      stageRef.current?.find("Transformer").forEach((node) => {
-        const transformer = node as Konva.Transformer;
-        if (transformer.isTransforming()) { transformer.nodes().forEach((n) => n.setAttr(EDIT_CANCELLED, true)); transformer.stopTransform(); }
-      });
-      drawStartRef.current = null; draftRoiRef.current = null; panStartRef.current = null; setDraftRoi(null);
+      // The first finger's edit, started or only armed, is cancelled: nothing of it is persisted.
+      cancelEdits();
       pinchRef.current = { distance: Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) || 1, mid: { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 }, view };
     },
     move: (evt) => {
@@ -339,21 +343,30 @@ export default function DocumentViewer({
     },
     // Lifting a finger ends the pinch; the remaining finger does not start a pan or a drawing.
     end: (evt) => { if (evt.touches.length < 2) pinchRef.current = null; },
+    // The system took the touch away (palm, gesture, call): whatever it was editing is not an
+    // edit the user finished. Konva has already marked a running drag as stopped (its window
+    // listener runs first) and fires dragend after this handler, so the box is flagged here and
+    // its dragend restores the saved ROI. A resize is still running and is stopped by cancelEdits.
+    cancel: (evt) => {
+      stageRef.current?.find(".test-region").forEach((node) => { if (node.getAttr(EDIT_ACTIVE)) node.setAttr(EDIT_CANCELLED, true); });
+      cancelEdits();
+      if (evt.touches.length < 2) pinchRef.current = null;
+    },
   }; });
   useEffect(() => {
     const container = stageRef.current?.container();
     if (!container) return;
-    const start = (e: TouchEvent) => pinchHandlers.current?.start(e), move = (e: TouchEvent) => pinchHandlers.current?.move(e), end = (e: TouchEvent) => pinchHandlers.current?.end(e);
+    const start = (e: TouchEvent) => pinchHandlers.current?.start(e), move = (e: TouchEvent) => pinchHandlers.current?.move(e), end = (e: TouchEvent) => pinchHandlers.current?.end(e), cancel = (e: TouchEvent) => pinchHandlers.current?.cancel(e);
     const options = { capture: true, passive: false } as const;
     container.addEventListener("touchstart", start, options);
     container.addEventListener("touchmove", move, options);
     container.addEventListener("touchend", end, options);
-    container.addEventListener("touchcancel", end, options);
+    container.addEventListener("touchcancel", cancel, options);
     return () => {
       container.removeEventListener("touchstart", start, options);
       container.removeEventListener("touchmove", move, options);
       container.removeEventListener("touchend", end, options);
-      container.removeEventListener("touchcancel", end, options);
+      container.removeEventListener("touchcancel", cancel, options);
     };
   }, [image]);
 
@@ -731,7 +744,7 @@ export default function DocumentViewer({
                   height={height}
                 />
                 {!reviewMode&&globalFields?.filter(f=>f.id!==selectedGlobalFieldId).map(field => (
-                  <Group key={field.id} name="global-layout-field" onClick={() => onSelectGlobalField?.(field.id)} onTap={() => onSelectGlobalField?.(field.id)} listening={!regionMode && !panMode}>
+                  <Group key={field.id} name="global-layout-field" onClick={(event) => { if (event.evt.button === 0) onSelectGlobalField?.(field.id); /* a middle-button pan that ends on a Field does not select it */ }} onTap={() => onSelectGlobalField?.(field.id)} listening={!regionMode && !panMode}>
                     <Rect x={field.roi.x1} y={field.roi.y1} width={field.roi.x2-field.roi.x1} height={field.roi.y2-field.roi.y1} stroke={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "#7c3aed" : "#2563eb") : undefined} strokeWidth={selectedGlobalFieldIds.includes(field.id)?2:1.25} strokeScaleEnabled={false} fill={showAllFields ? (selectedGlobalFieldIds.includes(field.id) ? "rgba(124,58,237,0.18)" : "rgba(37,99,235,0.04)") : "rgba(0,0,0,0)"} />
                     {showFieldLabels && layoutPlacements.get(field.id) && <FieldLabel x={field.roi.x1} y={field.roi.y1} scale={view.scale} text={layoutPlacements.get(field.id)!.text} inside={layoutPlacements.get(field.id)!.inside} color="#1d4ed8" />}
                   </Group>
