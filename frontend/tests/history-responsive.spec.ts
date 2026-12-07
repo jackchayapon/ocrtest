@@ -67,8 +67,20 @@ for (const width of [390, 768]) {
       expect(await inViewport(page, control)).toBe(true);
     }
 
+    // A-6: touch targets are at least 24 x 24 px (checkboxes, file-name link, the error button).
+    for (const target of [
+      card.getByRole("checkbox", { name: "เลือกประวัติ case-1" }),
+      card.getByRole("link", { name: /เอกสารทดสอบชื่อยาวมาก-1/ }),
+      card.getByRole("button", { name: "ดูข้อผิดพลาด" }),
+      page.getByRole("checkbox", { name: "เลือกประวัติที่เห็นในหน้านี้ทั้งหมด" }),
+    ]) {
+      const box = (await target.boundingBox())!;
+      expect(Math.min(box.width, box.height), await target.evaluate((e) => e.outerHTML.slice(0, 60))).toBeGreaterThanOrEqual(24);
+    }
+
     // Select-all moves to the toolbar on cards and works.
-    const selectPage = page.getByRole("checkbox", { name: "เลือกทุกรายการในหน้านี้" });
+    const selectPage = page.getByRole("checkbox", { name: "เลือกประวัติที่เห็นในหน้านี้ทั้งหมด" });
+    await expect(selectPage).toHaveCount(1); // the hidden header box is not exposed
     await expect(selectPage).toBeVisible();
     await selectPage.check();
     await expect(page.getByText("เลือกแล้ว 3 รายการ")).toBeVisible();
@@ -105,7 +117,9 @@ test("history stays a table on desktop", async ({ page }) => {
   expect(await page.locator(".history-table tbody tr").first().evaluate((e) => getComputedStyle(e).display)).toBe("table-row");
   expect(await page.locator(".history-table").evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThanOrEqual(960);
   // The header select-all is the one in use; the card-only toolbar box stays hidden.
-  await expect(page.getByRole("checkbox", { name: "เลือกทุกรายการในหน้านี้" })).toBeHidden();
+  await expect(page.locator(".history-select-page")).toBeHidden();
+  // Same name as the card-mode box: exactly one of the two is exposed at any width.
+  await expect(page.getByRole("checkbox", { name: "เลือกประวัติที่เห็นในหน้านี้ทั้งหมด" })).toHaveCount(1);
   await page.getByRole("checkbox", { name: "เลือกประวัติที่เห็นในหน้านี้ทั้งหมด" }).check();
   await expect(page.getByText("เลือกแล้ว 3 รายการ")).toBeVisible();
   expect(await noSidewaysScroll(page)).toBe(true);
