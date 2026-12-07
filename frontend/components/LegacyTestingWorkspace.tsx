@@ -118,6 +118,9 @@ export default function TestingWorkspace({
           setGtTouched(saved.ground_truth_raw !== null);
           setCategoryCodes(saved.categories.map((c) => c.code));
           setRuns(saved.runs);
+          // A-8: a saved single-ROI case without any Field results opens on the whole-document
+          // Ground Truth, where its saved GT is, instead of an empty "run OCR" Field list.
+          if (!saved.runs.some((r) => r.fields?.length)) setGtMode("whole");
         }
       } catch (e) {
         if (active)
