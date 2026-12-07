@@ -28,10 +28,16 @@ const STATE_LABEL:Record<JobState,(job:OCRJob)=>string>={
 };
 const tone=(state:JobState)=>state==="completed"?"border-emerald-300 bg-emerald-50":state==="partial_success"||state==="recovering"?"border-amber-300 bg-amber-50"
  :state==="failed"||state==="retry_exhausted"?"border-red-300 bg-red-50":"border-sky-200 bg-sky-50";
+/** Shared V-09 notice: why OCR is off, and that saved results stay. */
+export function SourceMissingNotice(){
+ return <p className="notice-banner" role="note" data-testid="source-missing">ไฟล์ต้นฉบับของเอกสารนี้ไม่อยู่ใน storage แล้ว จึงรัน OCR หรือค้นหากรอบอัตโนมัติไม่ได้ · ผล OCR คะแนน และการส่งออกที่บันทึกไว้ยังใช้ได้ตามเดิม · อัปโหลดเอกสารอีกครั้งเพื่อทดสอบใหม่</p>;
+}
 const RESULT_ATTEMPTS=6,RESULT_DEADLINE_MS=30_000,RESULT_RECHECK_MS=5_000;
 
-export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,resultsUrl}:{
+export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,resultsUrl,sourceMissing=false}:{
  caseId:string;pipelines:string[];names:Record<string,string>;onCompleted:(job:OCRJob)=>void;onBusy:(busy:boolean)=>void;resultsUrl:string;
+ /** V-09: the stored source file is confirmed missing (server said so), so OCR cannot run. */
+ sourceMissing?:boolean;
 }){
  const [job,setJob]=useState<OCRJob|null>(null),[checking,setChecking]=useState(true),[submitting,setSubmitting]=useState(false),[error,setError]=useState(""),[pollFailures,setPollFailures]=useState(0);
  const [clock,setClock]=useState(()=>Date.now());
@@ -121,7 +127,8 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
  const state=job?jobState(job):"queued";
  return <section className="space-y-3" aria-label="สถานะงาน OCR">
   {error&&<p role="alert" className="error-banner">{error}</p>}
-  <button aria-busy={busy} className="button primary" disabled={busy||!pipelines.length} onClick={()=>void start()}>{busy?<><LoaderCircle aria-hidden="true" data-testid="ocr-spinner" className="h-4 w-4 animate-spin"/>{verifying?"กำลังตรวจผลที่บันทึก...":"กำลังรัน OCR..."}</>:job&&!active(job)?"รัน OCR ใหม่ (ประมวลผลซ้ำ)":"Run OCR"}</button>
+  {sourceMissing&&<SourceMissingNotice/>}
+  <button aria-busy={busy} className="button primary" disabled={busy||!pipelines.length||sourceMissing} onClick={()=>void start()}>{busy?<><LoaderCircle aria-hidden="true" data-testid="ocr-spinner" className="h-4 w-4 animate-spin"/>{verifying?"กำลังตรวจผลที่บันทึก...":"กำลังรัน OCR..."}</>:job&&!active(job)?"รัน OCR ใหม่ (ประมวลผลซ้ำ)":"Run OCR"}</button>
   {job&&["completed","partial_success"].includes(job.status)&&<button type="button" className="button secondary" disabled={busy} onClick={()=>{navigated.current=null;setVerification(v=>v+1);}}>ตรวจผลอีกครั้ง (ไม่รัน OCR)</button>}
   {job&&<div role="status" className={`job-progress space-y-2 rounded-lg border p-4 ${tone(state)}`} data-testid="ocr-job-progress" data-job-state={state}>
    <div className="flex flex-wrap items-center justify-between gap-2">

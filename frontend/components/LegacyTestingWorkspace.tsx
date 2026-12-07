@@ -28,6 +28,7 @@ import PipelineSelector, {
 import PipelineResultCard from "@/components/PipelineResultCard";
 import { PageHeader, CaseStatus } from "@/components/ConsoleUI";
 import CropDebugPanel from "@/components/CropDebugPanel";
+import { SourceMissingNotice } from "@/components/OCRJobRunner";
 import {
   messages,
   categoryLabel,
@@ -50,6 +51,8 @@ export default function TestingWorkspace({
 }) {
   const [document, setDocument] = useState<Document | null>(null);
   const [testCase, setTestCase] = useState<TestCase | null>(null);
+  // V-09: only a server-confirmed missing source disables OCR; a network error does not.
+  const sourceMissing = testCase?.source_available === false;
   const [roi, setRoi] = useState<ROI | null>(null);
   const [roiSource, setRoiSource] = useState<ROISource>("none");
   const [activeSuggestion, setActiveSuggestion] = useState<string | null>(null);
@@ -908,6 +911,7 @@ export default function TestingWorkspace({
           {testMode === "batch" && !detailMode && (
             <div className="run-target" ref={setBatchRunTarget} />
           )}
+          {(testMode === "single" || detailMode) && testCase?.source_available === false && <SourceMissingNotice />}
           {(testMode === "single" || detailMode) && (
             <div className="run-bar">
               <div>
@@ -930,7 +934,7 @@ export default function TestingWorkspace({
                 <button
                   className="button secondary"
                   title={`รองรับไม่เกิน ${maxPipelines} Pipelines ต่อครั้ง หากมีมากกว่านี้ให้ใช้รันที่เลือก`}
-                  disabled={!!busy || (!!roi && roiState !== "confirmed") || !pipelines.some((p) => p.enabled) || pipelines.filter(p => p.enabled).length > maxPipelines}
+                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !pipelines.some((p) => p.enabled) || pipelines.filter(p => p.enabled).length > maxPipelines}
                   onClick={() =>
                     run(
                       pipelines
@@ -943,7 +947,7 @@ export default function TestingWorkspace({
                 </button>
                 <button
                   className="button primary"
-                  disabled={!!busy || (!!roi && roiState !== "confirmed") || !selectedPipelines.length}
+                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !selectedPipelines.length}
                   onClick={() => run(selectedPipelines)}
                 >
                   {busy === t("Running pipelines")

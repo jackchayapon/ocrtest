@@ -30,7 +30,7 @@ export type PipelineRun = {
   input_byte_size?: number | null; input_format?: string | null; crop_stage?: string | null;
   model_info?: { detector?: string | null; recognizer?: string | null; service?: string | null; gateway_model?: string | null };
 };
-export type TestCase = { has_ground_truth?: boolean; history_status?: string;
+export type TestCase = { source_available?: boolean; has_ground_truth?: boolean; history_status?: string;
   full_image_alignment?: Record<string,import('./spatial-comparison').SavedAlignment> | null;
   evaluation_mode?: EvaluationMode; document_gt_confirmed_at?: string | null;
   gt_prefill?: {status:"pending"|"ready"|"partial"|"unavailable"|"skipped";field_ids?:string[];det_endpoint?:string;rec_endpoint?:string} | null;

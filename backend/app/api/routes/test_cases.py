@@ -89,9 +89,17 @@ async def bulk_delete(data: BulkCases, service: CaseServiceDep, request: Request
         return service.bulk_delete([str(i) for i in data.test_case_ids])
 
 
+def detail_with_source(record, request):
+    """V-09: a page that opens one test case learns whether its stored source still exists (one
+    local stat), so it can disable OCR that cannot run. Lists never probe storage."""
+    data = test_case_json(record, detail=True)
+    data["source_available"] = bool(record.document) and request.app.state.storage.exists(record.document.storage_key)
+    return bounded_json_response(data)
+
+
 @router.get("/{case_id}/global-fields")
-def global_layout(case_id: UUID, repository: RepoDep):
-    return bounded_json_response(test_case_json(repository.test_case(str(case_id)), detail=True))
+def global_layout(case_id: UUID, repository: RepoDep, request: Request):
+    return detail_with_source(repository.test_case(str(case_id)), request)
 
 
 @router.put("/{case_id}/global-fields")
@@ -135,8 +143,8 @@ def list_test_cases(
 
 
 @router.get("/{case_id}")
-def get_test_case(case_id: UUID, repository: RepoDep):
-    return bounded_json_response(test_case_json(repository.test_case(str(case_id)), detail=True))
+def get_test_case(case_id: UUID, repository: RepoDep, request: Request):
+    return detail_with_source(repository.test_case(str(case_id)), request)
 
 
 @router.put("/{case_id}")

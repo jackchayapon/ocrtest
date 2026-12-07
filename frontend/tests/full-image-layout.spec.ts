@@ -8,6 +8,10 @@ test('full image hides drafts, restores them on switching, and submits only the 
  page.on('request',request=>{if(request.method()==='PUT'&&request.url().endsWith('/global-fields'))submissions.push(request.postDataJSON());});
  await page.goto('/workflow/ux-case/layout');
  await expect(page.getByTestId('global-field-nav')).toHaveCount(2);
+ // V-12: the help describes the tools on this page (the hand tool was removed in ad05eb8).
+ await expect(page.getByTestId('layout-tool-help')).toContainText('ลากพื้นที่ว่างเพื่อเลื่อนภาพ');
+ await expect(page.getByText(/เครื่องมือรูปมือ/)).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'เลื่อนเอกสาร',exact:true})).toHaveCount(0);
  await page.getByRole('radio',{name:'ส่งรูปเต็ม',exact:true}).check();
  await expect(page.getByTestId('global-field-nav')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'เพิ่มกรอบ Manual',exact:true})).toHaveCount(0);
