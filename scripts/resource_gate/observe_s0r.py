@@ -3,6 +3,7 @@ process and records, from a daemon thread, cgroup v2 counters, process RSS, CPU 
 event-loop scheduling lag and a cumulative SQL statement count. It does not patch gateway,
 pipeline or image code paths. Synthetic diagnostics only; no bodies or credentials logged."""
 import asyncio
+import ctypes
 import json
 import os
 import resource
@@ -45,11 +46,31 @@ def cg(name):
         return None
 
 
+class _Mallinfo2(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_size_t) for name in (
+        "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+
+try:
+    _mallinfo2 = ctypes.CDLL(None).mallinfo2
+    _mallinfo2.restype = _Mallinfo2
+except (OSError, AttributeError):  # not glibc 2.33+: the native heap is simply not reported
+    _mallinfo2 = None
+
+
+def native_heap():
+    """glibc's own view of the C heap: bytes handed out, bytes it holds free, bytes mapped apart."""
+    if _mallinfo2 is None:
+        return {}
+    info = _mallinfo2()
+    return {"native_in_use": info.uordblks, "native_free": info.fordblks, "native_mmapped": info.hblkhd, "native_arena": info.arena}
+
+
 def usage():
     row = {"time": time.time(), "pid": os.getpid()}
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
-            if line.startswith(("VmRSS:", "VmHWM:")):
+            if line.startswith(("VmRSS:", "VmHWM:", "RssAnon:", "RssFile:", "RssShmem:")):
                 row[line.split(":")[0]] = int(line.split()[1]) * 1024
         row["current"] = int(cg("memory.current"))
         row["peak"] = int(cg("memory.peak"))
@@ -90,6 +111,7 @@ def sampler():
         row["lag_s"] = round(max(lags + [outstanding]), 4)
         if tick % 20 == 0:
             row["events"] = cg("memory.events")
+            row.update(native_heap())  # once a second: it takes the allocator's locks
         emit({"event": "sample", **row})
 
 

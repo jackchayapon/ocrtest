@@ -2,10 +2,23 @@
 network against the backend under test. Synthetic fixtures only; mock Gateway only.
 
 Modes:
-  main     startup, PDF, 80x3 multi-field job with GT prefill, GT evaluation, full-image,
-           History/Comparison reads, Excel and Dataset export.
-  recover  40x3 job; asks the host orchestrator to SIGKILL/restart the backend after
-           committed checkpoints and verifies they survive.
+  main         startup, PDF, 80x3 multi-field job with GT prefill, GT evaluation, full-image,
+               History/Comparison reads, Excel and Dataset export. The workload the baseline
+               supports as well: the only one a baseline comparison is made on.
+  v3           the main workload unchanged, then what V3 added: Evaluation Contract v2 preview,
+               confirmation and scoring (detector boxes and text-only lines), one unit linked to
+               several Ground Truth lines, the contract cohorts of Error Analysis, Calibration,
+               Comparison, Summary, Matrix and History, and the Excel export of a v2 evaluation.
+  adversarial  the largest inputs the evaluation accepts and the ones it has to refuse
+               (review findings BIT-1 and SEC-1), inside the container limits.
+  mismatch     a long Ground Truth of which every character is an error: the cost of the
+               per-error detail the evaluation stores and returns. Baseline endpoints only.
+  recover      40x3 job; asks the host orchestrator to SIGKILL/restart the backend after
+               committed checkpoints and verifies they survive.
+
+The driver decides nothing about memory. It does decide whether the workload did what it was
+supposed to do (checks.py): a job that failed, timed out or lost a unit is a failed run, and the
+process exits 1.
 """
 import hashlib
 import io
@@ -17,6 +30,7 @@ from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
+import checks
 import httpx
 import numpy as np
 from PIL import Image, ImageDraw
@@ -28,6 +42,7 @@ SEED = 20261206
 REQUESTS = []
 PHASES = []
 FAILURES = []
+CTX = {}  # ids the later phases of a mode reuse
 client = httpx.Client(timeout=300, follow_redirects=False, trust_env=False)
 phase_name = "init"
 
@@ -162,6 +177,8 @@ def setup_catalog():
 def run_job(case_id, pipeline_ids, poll=2.0, timeout=1500, on_progress=None):
     job = js(call("POST", f"/api/test-cases/{case_id}/jobs", label="POST /api/test-cases/{id}/jobs",
                   json={"pipelines": pipeline_ids, "idempotency_key": str(uuid4())}))
+    if job is None:
+        raise RuntimeError("the OCR job was not created")
     started = time.time()
     progress = []
     while time.time() - started < timeout:
@@ -184,6 +201,8 @@ def run_job(case_id, pipeline_ids, poll=2.0, timeout=1500, on_progress=None):
             on_progress(job)
         if job["status"] not in ("queued", "running"):
             break
+    # Leaving the loop is not success: the caller records the status and whether time ran out.
+    job["timed_out"] = job.get("status") in (None, "queued", "running")
     return job, progress, round(time.time() - started, 2)
 
 
@@ -196,6 +215,7 @@ def main_workload():
     with phase("catalog"):
         pipelines = setup_catalog()
         ids = [p for p, _ in pipelines]
+        CTX["ids"] = ids
         client.post(MOCK + "/diagnostics/profile/sized")
         client.post(MOCK + "/diagnostics/identity/true")
     with phase("pdf"):
@@ -236,7 +256,7 @@ def main_workload():
         result["multifield_job"] = {
             "status": job["status"], "completed_units": job["completed_units"], "failed_units": job["failed_units"],
             "attempt_count": job["attempt_count"], "elapsed_s": elapsed, "polls": len(progress),
-            "runs": len(saved["runs"]) if saved else None,
+            "timed_out": job["timed_out"], "runs": len(saved["runs"]) if saved else None,
             "field_outputs": sum(len(r["fields"]) for r in saved["runs"]) if saved else None,
             "field_success": sum(f["status"] == "success" for r in saved["runs"] for f in r["fields"]) if saved else None,
             "monotonic": all(a["completed"] <= b["completed"] for a, b in pairwise(progress))}
@@ -267,6 +287,7 @@ def main_workload():
         doc = js(call("POST", "/api/documents", label="POST /api/documents (full image)",
                       files={"file": ("synthetic-full.png", text, "image/png")}))
         del text
+        CTX["text_doc"] = doc["id"]
         case = js(call("POST", "/api/test-cases", label="POST /api/test-cases (global)",
                        json={"document_id": doc["id"], "workflow": "global"}))
         fid_case = case["id"]
@@ -278,7 +299,7 @@ def main_workload():
         job, progress, elapsed = run_job(fid_case, ids)
         saved_full = js(call("GET", f"/api/ocr-jobs/{job['job_id']}/results", label="GET /api/ocr-jobs/{id}/results"))
         result["full_image_job"] = {"status": job["status"], "completed_units": job["completed_units"],
-                                    "failed_units": job["failed_units"], "elapsed_s": elapsed}
+                                    "failed_units": job["failed_units"], "elapsed_s": elapsed, "timed_out": job["timed_out"]}
         call("GET", f"/api/test-cases/{fid_case}/alignment-review", label="GET /api/test-cases/{id}/alignment-review")
         truth = (saved_full["runs"][0]["final_text"] if saved_full else "") or "SYNTHETIC"
         call("PUT", f"/api/test-cases/{fid_case}/global-ground-truth", label="PUT /api/test-cases/{id}/global-ground-truth",
@@ -329,11 +350,264 @@ def main_workload():
                        json={"global_field_ids": [f["id"] for f in fields]})
         result["dataset_export"] = {"bytes": len(dataset.content), "pk": dataset.content[:2] == b"PK"} if dataset is not None else None
         call("GET", "/api/health")
+    result["gateway"] = gateway_summary()
+    return result
+
+
+def gateway_summary():
     events = client.get(MOCK + "/diagnostics").json()["events"]
-    result["gateway"] = {"calls": len(events), "max_active_on_start": max((e["active_on_start"] for e in events), default=0),
-                         "response_bytes": sum(e.get("response_bytes", 0) for e in events),
-                         "max_response_bytes": max((e.get("response_bytes", 0) for e in events), default=0),
-                         "non_200": sum(e.get("status") != 200 for e in events)}
+    return {"calls": len(events), "max_active_on_start": max((e["active_on_start"] for e in events), default=0),
+            "response_bytes": sum(e.get("response_bytes", 0) for e in events),
+            "max_response_bytes": max((e.get("response_bytes", 0) for e in events), default=0),
+            "non_200": sum(e.get("status") != 200 for e in events)}
+
+
+FULL_PAGE = {"x1": 0, "y1": 0, "x2": 1600, "y2": 1200}  # fixture_text()
+
+
+def full_page_case(ground_truth):
+    """A global test case on the synthetic text page with one Field over the whole page.
+    ``None`` lets an OCR job draft the Ground Truth (and its geometry); a text disables that."""
+    case = js(call("POST", "/api/test-cases", label="POST /api/test-cases (global)",
+                   json={"document_id": CTX["text_doc"], "workflow": "global"}))
+    field = {"id": str(uuid4()), "field_index": 1, "source": "manual", "ground_truth_raw": ground_truth, "roi": FULL_PAGE}
+    call("PUT", f"/api/test-cases/{case['id']}/global-fields", label="PUT /api/test-cases/{id}/global-fields",
+         json={"fields": [field], "confirmed": True})
+    return case["id"], field
+
+
+def run_now(case_id, pipeline_ids):
+    runs = js(call("POST", f"/api/test-cases/{case_id}/run", label="POST /api/test-cases/{id}/run (full page)",
+                   json={"pipelines": pipeline_ids}))
+    return runs["runs"] if runs else []
+
+
+def set_ground_truth(case_id, field, text, ok=(200,)):
+    call("PUT", f"/api/test-cases/{case_id}/global-ground-truth", label="PUT /api/test-cases/{id}/global-ground-truth", ok=ok,
+         json={"fields": [{"id": field["id"], "ground_truth_raw": text}], "ground_truth_raw": text, "evaluation_mode": "whole_document"})
+    return REQUESTS[-1]["status"]
+
+
+def references_of(case_id):
+    seed = js(call("GET", f"/api/test-cases/{case_id}/full-image-alignment", label="GET /api/test-cases/{id}/full-image-alignment"))
+    return seed["references"] if seed else []
+
+
+def v2_request(run_id, references, links=None):
+    return {"run_id": run_id, "references": references, "confirmed_gt": True, "contract_version": 2,
+            "links": links, "extra_box_ids": []}
+
+
+def preview_v2(case_id, run_id, references, ok=(200,)):
+    response = call("POST", f"/api/test-cases/{case_id}/spatial-comparison", label="POST /api/test-cases/{id}/spatial-comparison (v2)",
+                    ok=ok, json=v2_request(run_id, references))
+    return js(response) if REQUESTS[-1]["status"] == 200 else None
+
+
+def confirm_v2(case_id, run_id, references, preview, links=None, ok=(200,)):
+    """What a person does on the alignment page: keep the links geometry is certain of, accept the
+    proposals, pair what is left in reading order, confirm. ``links`` replaces all of that."""
+    if links is None and preview is not None and not preview["complete"]:
+        links = [{"box_ids": item["box_ids"], "reference_ids": item["reference_ids"]} for item in preview["links"] + preview["proposals"]]
+        boxes = {b for link in links for b in link["box_ids"]}
+        linked = {r for link in links for r in link["reference_ids"]}
+        links += [{"box_ids": [box["id"]], "reference_ids": [reference["id"]]} for box, reference in zip(
+            [b for b in preview["boxes"] if b["id"] not in boxes], [r for r in references if r["id"] not in linked], strict=False)]
+    response = call("PUT", f"/api/test-cases/{case_id}/full-image-alignment", label="PUT /api/test-cases/{id}/full-image-alignment (v2)",
+                    ok=ok, json=v2_request(run_id, references, links))
+    return (js(response)["full_image_alignment"] or {}).get(run_id) if REQUESTS[-1]["status"] == 200 else None
+
+
+def document_scores(case_id):
+    evaluated = js(call("POST", f"/api/test-cases/{case_id}/evaluate", label="POST /api/test-cases/{id}/evaluate (whole_document)",
+                        json={"mode": "whole_document"}))
+    keys = ("contract_version", "contract_revision", "cer", "character_edits", "gt_characters")
+    return {run["id"]: {k: (run["document_evaluation"] or {}).get(k) for k in keys} for run in evaluated["runs"]} if evaluated else {}
+
+
+def v3_workload():
+    """Candidate-only: everything here uses endpoints or parameters the baseline does not have."""
+    result = main_workload()  # the original phases, unchanged and first
+    result["mode"] = "v3"
+    ids = CTX["ids"]
+    v3 = result["v3"] = {}
+    with phase("v3_alignment"):
+        # Two detector pipelines and one recognition-only pipeline on the full page: the first two
+        # are put into correspondence by their detector boxes, the third by its stored OCR lines.
+        cid, field = full_page_case(None)
+        v3["alignment_case"] = cid
+        job, _, elapsed = run_job(cid, ids)
+        v3["job"] = {"status": job["status"], "completed_units": job["completed_units"], "failed_units": job["failed_units"],
+                     "elapsed_s": elapsed, "timed_out": job["timed_out"]}
+        saved = js(call("GET", f"/api/ocr-jobs/{job['job_id']}/results", label="GET /api/ocr-jobs/{id}/results"))
+        runs = saved["runs"] if saved else []
+        set_ground_truth(cid, field, (runs[0]["final_text"] if runs else "") or "SYNTHETIC")
+        references = references_of(cid)
+        previews, confirmed, units = 0, 0, []
+        for run in runs:
+            preview = preview_v2(cid, run["id"], references)
+            previews += preview is not None
+            stored = confirm_v2(cid, run["id"], references, preview)
+            confirmed += stored is not None
+            units.append((stored or {}).get("prediction_units"))
+        scores = document_scores(cid)
+        v3["alignment_v2"] = {"references": len(references), "previews": previews, "confirmed": confirmed,
+                              "prediction_units": units, "scores": [scores.get(run["id"], {}) for run in runs]}
+        call("GET", f"/api/test-cases/{cid}/alignment-review", label="GET /api/test-cases/{id}/alignment-review")
+        v3_case = cid
+    with phase("v3_split_merge"):
+        # One detected unit that holds three Ground Truth lines. The lines are the words of the
+        # unit's own text with the last character changed, so exactly one edit is expected.
+        cid, field = full_page_case("")
+        run = run_now(cid, ids[:1])[0]
+        words = run["final_text"].split()
+        truth = "\n".join([words[0], " ".join(words[1:-1]), words[-1][:-1] + "#"])
+        set_ground_truth(cid, field, truth)
+        references = references_of(cid)
+        preview = preview_v2(cid, run["id"], references)
+        link = [{"box_ids": [b["id"] for b in preview["boxes"]], "reference_ids": [r["id"] for r in references]}]
+        stored = confirm_v2(cid, run["id"], references, preview, links=link)
+        score = document_scores(cid).get(run["id"], {})
+        v3["split_merge"] = {"references": len(references), "units": len(preview["boxes"]), "saved": stored is not None,
+                             "kinds": [unit["kind"] for unit in (stored or {}).get("units", [])],
+                             "character_edits": score.get("character_edits"), "cer": score.get("cer")}
+    with phase("v3_analytics"):
+        endpoints = {
+            "errors_v1": "/api/analytics/errors?contract_version=1", "errors_v2": "/api/analytics/errors?contract_version=2",
+            "calibration_v1": "/api/analytics/calibration?contract_version=1", "calibration_v2": "/api/analytics/calibration?contract_version=2",
+            "comparison_v2": "/api/analytics/comparison?contract_version=2", "summary_v2": "/api/analytics/summary?contract_version=2",
+            "dashboard_v2": "/api/analytics/summary?dashboard=true&contract_version=2", "matrix_v2": "/api/matrix?contract_version=2",
+            "document_types_v2": "/api/analytics/document-types?contract_version=2",
+            "history": "/api/history?limit=20&view=summary", "history_full": "/api/history?limit=20",
+            "error_summary_v2": f"/api/test-cases/{v3_case}/error-summary?pipeline_id={ids[0]}&mode=whole_document",
+            "alignment_review": f"/api/test-cases/{v3_case}/alignment-review"}
+        analytics = v3["analytics"] = {}
+        for _ in range(3):
+            for name, endpoint in endpoints.items():
+                body = js(call("GET", endpoint, label="GET " + endpoint.replace(v3_case, "{id}").replace(ids[0], "{pipeline}")))
+                keep = ("contract_version", "total", "evaluated_results", "other_contract_results", "superseded_results")
+                analytics[name] = {"status": REQUESTS[-1]["status"],
+                                   **({k: body[k] for k in keep if k in body} if isinstance(body, dict) else {})}
+    with phase("v3_exports"):
+        current = js(call("GET", f"/api/test-cases/{v3_case}", label="GET /api/test-cases/{id} (v2 case)"))
+        run_ids = []
+        for pipeline_id in ids:
+            summary = js(call("GET", f"/api/test-cases/{v3_case}/error-summary?pipeline_id={pipeline_id}&mode=whole_document",
+                              label="GET /api/test-cases/{id}/error-summary (v2)"))
+            run_ids.append(summary["pipelines"][0]["run_id"])
+        excel = call("POST", f"/api/test-cases/{v3_case}/evaluation-excel", label="POST /api/test-cases/{id}/evaluation-excel (v2)",
+                     json={"mode": "whole_document", "pipeline_ids": ids, "run_ids": run_ids, "revision": current["updated_at"]})
+        v3["excel_v2"] = {"bytes": len(excel.content), "pk": excel.content[:2] == b"PK"} if excel is not None else None
+        call("GET", "/api/health")
+    result["gateway"] = gateway_summary()
+    return result
+
+
+def distinct_text(count):
+    """``count`` different code points that are valid in UTF-8 and unchanged by normalization:
+    CJK Extension B (U+20000..), then the basic CJK block."""
+    blocks = [chr(0x20000 + i) for i in range(min(count, 42_720))] + [chr(0x4E00 + i) for i in range(max(0, count - 42_720))]
+    return "".join(blocks)
+
+
+def adversarial_start(result):
+    with phase("startup"):
+        wait_ready()
+    with phase("catalog"):
+        ids = [p for p, _ in setup_catalog()]
+        client.post(MOCK + "/diagnostics/profile/sized")
+        client.post(MOCK + "/diagnostics/identity/true")
+        text = fixture_text()
+        result["fixtures"]["text"] = {"bytes": len(text), "sha256": hashlib.sha256(text).hexdigest(), "size": [1600, 1200]}
+        CTX["text_doc"] = js(call("POST", "/api/documents", label="POST /api/documents (full image)",
+                                  files={"file": ("synthetic-full.png", text, "image/png")}))["id"]
+    return ids
+
+
+def mismatch_workload():
+    """A Ground Truth of 50,000 different code points against a short OCR text that shares none of
+    them: exactly 50,000 edits per pipeline (every Ground Truth character is substituted or
+    deleted), each stored and returned as its own error event. Only endpoints the baseline has."""
+    result = {"mode": "mismatch", "seed": SEED, "fixtures": {}}
+    ids = adversarial_start(result)
+    with phase("mismatch_distinct_gt"):
+        cid, field = full_page_case("")
+        runs = run_now(cid, ids)
+        status = set_ground_truth(cid, field, distinct_text(50_000))
+        scores = document_scores(cid) if status == 200 else {}
+        result["mismatch"] = {
+            "characters": 50_000, "ground_truth_status": status, "status": REQUESTS[-1]["status"], "ms": REQUESTS[-1]["ms"],
+            "response_bytes": REQUESTS[-1]["bytes"],
+            "character_edits": [scores.get(run["id"], {}).get("character_edits") for run in runs],
+            "gt_characters": [scores.get(run["id"], {}).get("gt_characters") for run in runs]}
+    with phase("after"):
+        result["mismatch"]["healthy_after"] = call("GET", "/api/health") is not None
+        call("GET", "/api/history?limit=20&view=summary")
+    result["gateway"] = gateway_summary()
+    return result
+
+
+def adversarial_workload():
+    """BIT-1 and SEC-1 under the container limits. Every expected number is known by construction:
+
+    * a 30,000 character OCR text without a repeated code point against the same text with every
+      1,000th character replaced by one that occurs nowhere else costs exactly 30 edits (a long
+      document in a large alphabet, read almost correctly);
+    * 128 OCR lines of 255 digits against the same lines with the last character replaced cost
+      exactly 128 edits over 32,640 Ground Truth characters. 128 units / 32,768 characters is the
+      documented limit; one line more, or 16,000 one-character lines, has to be refused with 422.
+    """
+    result = {"mode": "adversarial", "seed": SEED, "fixtures": {}}
+    adversarial = result["adversarial"] = {}
+    ids = adversarial_start(result)
+    with phase("adversarial_high_cardinality"):
+        client.post(MOCK + "/diagnostics/distinct/30000")
+        cid, field = full_page_case("")
+        runs = run_now(cid, ids)
+        client.post(MOCK + "/diagnostics/distinct/0")
+        read = (runs[0]["final_text"] if runs else "") or ""
+        truth = "".join("#" if index % 1000 == 500 else unit for index, unit in enumerate(read))
+        status = set_ground_truth(cid, field, truth)
+        scores = document_scores(cid) if status == 200 else {}
+        adversarial["high_cardinality"] = {
+            "ocr_characters": len(read), "distinct": len(set(read)), "ground_truth_status": status,
+            "status": REQUESTS[-1]["status"], "ms": REQUESTS[-1]["ms"], "response_bytes": REQUESTS[-1]["bytes"],
+            "character_edits": [scores.get(run["id"], {}).get("character_edits") for run in runs],
+            "gt_characters": [scores.get(run["id"], {}).get("gt_characters") for run in runs]}
+        adversarial["oversized_ground_truth"] = {"characters": 100_001, "status": set_ground_truth(cid, field, "ก" * 100_001, ok=(422,))}
+    with phase("adversarial_text_only"):
+        # Recognition-only pipeline: no detector boxes, so the units are the stored OCR lines.
+        client.post(MOCK + "/diagnostics/lines/128/255")
+        cid, field = full_page_case("")
+        run = run_now(cid, ids[2:])[0]
+        lines = (run["final_text"] or "").split("\n")
+        set_ground_truth(cid, field, "\n".join(line[:-1] + "#" for line in lines))
+        references = references_of(cid)
+        preview = preview_v2(cid, run["id"], references)
+        stored = confirm_v2(cid, run["id"], references, preview)
+        score = document_scores(cid).get(run["id"], {}) if stored else {}
+        adversarial["text_only_maximum"] = {
+            "ocr_lines": len(lines), "ocr_characters": sum(len(line) for line in lines), "references": len(references),
+            "prediction_units": (preview or {}).get("prediction_units"), "units": len((preview or {}).get("boxes", [])),
+            "saved": stored is not None, "character_edits": score.get("character_edits"), "gt_characters": score.get("gt_characters")}
+        refused = adversarial["text_only_refused"] = {}
+        for count, width in ((129, 6), (16_000, 1)):
+            client.post(MOCK + f"/diagnostics/lines/{count}/{width}")
+            cid, field = full_page_case("")
+            run = run_now(cid, ids[2:])[0]
+            got = len((run["final_text"] or "").split("\n"))
+            set_ground_truth(cid, field, "SYNTHETIC\nGROUND TRUTH")
+            references = references_of(cid)
+            preview_v2(cid, run["id"], references, ok=(422,))
+            first = REQUESTS[-1]
+            confirm_v2(cid, run["id"], references, None, ok=(422,))
+            refused[str(count)] = {"ocr_lines": got, "preview_status": first["status"], "preview_ms": first["ms"],
+                                   "save_status": REQUESTS[-1]["status"], "save_ms": REQUESTS[-1]["ms"]}
+        client.post(MOCK + "/diagnostics/lines/1/6")
+    with phase("after"):
+        adversarial["healthy_after"] = call("GET", "/api/health") is not None
+        call("GET", "/api/history?limit=20&view=summary")
+    result["gateway"] = gateway_summary()
     return result
 
 
@@ -388,7 +662,7 @@ def recover_workload():
                     correct += f["status"] == "success" and f["ocr_text"] == f"SYNTHETIC {cell:02d} {suffix}"
         result["recovery"] = {
             "status": job["status"], "attempt_count": job["attempt_count"], "completed_units": job["completed_units"],
-            "failed_units": job["failed_units"], "elapsed_s": elapsed, "kill_requested": state["killed"],
+            "failed_units": job["failed_units"], "elapsed_s": elapsed, "timed_out": job["timed_out"], "kill_requested": state["killed"],
             "kill_at_units": state.get("kill_at_units"), "preserved_before_kill": len(state["preserved"]),
             "preserved_after": len(state["preserved"].intersection(all_ids)), "persisted": len(all_ids),
             "unique": len(set(all_ids)), "expected": len(expected), "correct_text": correct,
@@ -401,8 +675,13 @@ def recover_workload():
 
 if __name__ == "__main__":
     mode = sys.argv[1]
-    outcome = main_workload() if mode == "main" else recover_workload()
+    outcome = {"main": main_workload, "v3": v3_workload, "adversarial": adversarial_workload, "mismatch": mismatch_workload,
+               "recover": recover_workload}[mode]()
+    # A request that failed is already in FAILURES. So is, from here on, a workload that answered
+    # every request and still did not do its job (ARC-3): failed or unfinished job, lost unit, ...
+    FAILURES.extend({"phase": "outcome", "label": "outcome", "status": reason} for reason in checks.workload_failures(mode, outcome))
     outcome.update(phases=PHASES, failures=FAILURES, requests=REQUESTS)
     (OUT / f"driver-{mode}.json").write_text(json.dumps(outcome, indent=1), encoding="utf-8")
-    print(json.dumps({"mode": mode, "failures": len(FAILURES), "phases": [(p["name"], round(p["end"] - p["start"], 1)) for p in PHASES]}))
-    sys.exit(0)
+    print(json.dumps({"mode": mode, "failures": len(FAILURES), "outcome": [f["status"] for f in FAILURES if f["phase"] == "outcome"],
+                      "phases": [(p["name"], round(p["end"] - p["start"], 1)) for p in PHASES]}))
+    sys.exit(1 if FAILURES else 0)

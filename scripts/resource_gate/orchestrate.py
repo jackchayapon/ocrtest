@@ -7,6 +7,11 @@ resources of that project are removed afterwards.
     python orchestrate.py --image IMG --label gate-1 --mode main    --topup 220000000 --enforce
     python orchestrate.py --image IMG --label cold-1 --mode main    --topup 0 --cold
     python orchestrate.py --image IMG --label rec-1  --mode recover --topup 220000000 --enforce
+    python orchestrate.py --image IMG --label v3-1   --mode v3      --topup 220000000 --enforce
+    python orchestrate.py --image IMG --label adv-1  --mode adversarial --topup 220000000 --enforce
+
+Whether a run passed is decided by checks.py from the kernel's counters and from what the
+workload really did; this file only collects the evidence.
 
 Environment (all optional):
     RESOURCE_GATE_DOCKER          docker executable (default: ``docker`` on PATH)
@@ -28,24 +33,31 @@ from itertools import pairwise
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True  # the harness directory is hashed and mounted read-only; keep it clean
+sys.path.insert(0, str(HERE))
+import checks  # found through the path added above
+
 EVIDENCE = Path(os.environ.get("RESOURCE_GATE_OUT") or HERE.parent.parent / ".runtime" / "resource-gate")
 CONTEXT = os.environ.get("RESOURCE_GATE_DOCKER_CONTEXT")
-# Owner decision D-9: 512,000,000 B hard limit, 1 vCPU, no swap; peak target 409,600,000 B;
-# event-loop lag at most one second. These are measured, never adjusted to make a run pass.
-LIMIT, TARGET, LAG_LIMIT = 512_000_000, 409_600_000, 1.0
+# Owner decision D-9 (checks.py): 512,000,000 B hard limit, 1 vCPU, no swap; peak target
+# 409,600,000 B; event-loop lag at most one second. Measured, never adjusted to make a run pass.
+LIMIT, TARGET, LAG_LIMIT = checks.LIMIT, checks.TARGET, checks.LAG_LIMIT
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--image", required=True, help="backend image under test")
 parser.add_argument("--tool-image", help="image that runs the driver and the synthetic gateway (default: --image); "
                                          "pin one image here when comparing two backend images")
 parser.add_argument("--label", required=True)
-parser.add_argument("--mode", choices=["main", "recover"], default="main")
+parser.add_argument("--mode", choices=checks.MODES, default="main")
 parser.add_argument("--topup", type=int, default=220_000_000, help="target charged file cache in bytes; 0 = natural")
 parser.add_argument("--keep", action="store_true", help="leave the stack running for inspection")
 parser.add_argument("--cold", action="store_true",
                     help="evict the image's own files from the page cache first, so the backend is charged "
                          "for every page it reads (a container starting on a host that has not cached the image)")
 parser.add_argument("--enforce", action="store_true", help="exit 1 when this run breaks any absolute gate")
+parser.add_argument("--require-state", choices=checks.STATES,
+                    help="the cache state this run has to have measured (measured_state); any other state is a "
+                         "gate failure of the run, so a baseline comparison is never made across different states")
 args = parser.parse_args()
 tool_image = args.tool_image or args.image
 
@@ -80,7 +92,8 @@ env = dict(os.environ)
 password = secrets.token_hex(24)
 env.update(S0R_DB_PASSWORD=password, S0R_IMAGE=args.image, S0R_TOOL_IMAGE=tool_image, S0R_OUT=str(out))
 env.pop("DATABASE_URL", None)  # never inherit a real database
-summary = {"label": args.label, "mode": args.mode, "image": args.image, "tool_image": tool_image,
+summary = {"label": args.label, "mode": args.mode, "comparison": checks.COMPARISON[args.mode],
+           "image": args.image, "tool_image": tool_image, "required_state": args.require_state,
            "topup_target": args.topup, "project": project, "started": time.time(),
            "limits": {"limit": LIMIT, "target": TARGET, "lag_s": LAG_LIMIT}}
 
@@ -132,7 +145,9 @@ try:
     summary["engine"] = dict(zip(("os", "cgroup", "cgroup_driver", "ncpu", "mem_total", "server", "kernel", "swap_limit"), engine), endpoint=endpoint)
     assert engine[0] == "linux" and engine[1] == "2", f"a Linux engine with cgroup v2 is required, found {engine[:2]}"
     assert endpoint.startswith(("npipe://", "unix://")), "the Docker engine is not local; refusing to run against a remote host"
-    summary["harness_sha256"] = {p.name: sha(p) for p in sorted(HERE.glob("*")) if p.is_file()}
+    # Everything that can change what is measured: the harness code, the stack and the gateway.
+    measuring = [*sorted(HERE.glob("*.py")), HERE / "compose.yml", HERE.parent.parent / "postman" / "staging" / "mock_gateway.py"]
+    summary["harness_sha256"] = {p.name: sha(p) for p in measuring}
     summary["image_id"] = run("image", "inspect", args.image, "--format", "{{.Id}}")
     summary["tool_image_id"] = run("image", "inspect", tool_image, "--format", "{{.Id}}")
 
@@ -239,6 +254,10 @@ def window(start, end):
     return {"samples": len(rows), "peak_end": rows[-1].get("peak"), "max_current": max(s.get("current", 0) for s in rows),
             "max_anon": max(s.get("anon", 0) for s in rows), "max_file": max(s.get("file", 0) for s in rows),
             "max_kernel": max(s.get("kernel", 0) for s in rows), "max_rss": max(s.get("VmRSS", 0) for s in rows),
+            "max_rss_anon": max(s.get("RssAnon", 0) for s in rows), "max_rss_file": max(s.get("RssFile", 0) for s in rows),
+            "max_native_in_use": max((s["native_in_use"] for s in rows if "native_in_use" in s), default=None),
+            "max_native_free": max((s["native_free"] for s in rows if "native_free" in s), default=None),
+            "max_native_mmapped": max((s["native_mmapped"] for s in rows if "native_mmapped" in s), default=None),
             "max_lag_s": max(s.get("lag_s", 0) for s in rows),
             "cpu_s": round((rows[-1]["cpu_user"] + rows[-1]["cpu_system"]) - (rows[0]["cpu_user"] + rows[0]["cpu_system"]), 3),
             "wall_s": round(rows[-1]["time"] - rows[0]["time"], 3), "sql": rows[-1]["sql"] - rows[0]["sql"]}
@@ -248,7 +267,10 @@ if samples:
     top = max(samples, key=lambda s: s.get("current", 0))
     summary["observer"] = {
         "processes": processes, "samples": len(samples), "max_peak": max(s.get("peak", 0) for s in samples),
-        "max_current_sample": {k: top.get(k) for k in ("time", "current", "anon", "file", "kernel", "VmRSS")},
+        "max_current_sample": {k: top.get(k) for k in ("time", "current", "anon", "file", "kernel", "VmRSS", "RssAnon", "RssFile")},
+        "max_rss_anon": max(s.get("RssAnon", 0) for s in samples), "max_rss_file": max(s.get("RssFile", 0) for s in samples),
+        "max_native_in_use": max((s["native_in_use"] for s in samples if "native_in_use" in s), default=None),
+        "max_native_free": max((s["native_free"] for s in samples if "native_free" in s), default=None),
         "max_rss": max(s.get("VmRSS", 0) for s in samples), "max_hwm": max(s.get("VmHWM", 0) for s in samples),
         "max_lag_s": max(s.get("lag_s", 0) for s in samples),
         "lag_over_250ms": sum(s.get("lag_s", 0) > 0.25 for s in samples),
@@ -264,31 +286,13 @@ if driver:
                                    "max_bytes": max(r["bytes"] for r in rows),
                                    "statuses": sorted({str(r["status"]) for r in rows})} for label, rows in sorted(by_label.items())}
     summary["driver"] = {k: v for k, v in driver.items() if k not in ("requests", "phases")}
-after = summary.get("after_workload", {})
-events = after.get("memory.events", {})
-peak = after.get("memory.peak")
-summary["gate"] = {
-    "memory.peak": peak, "headroom_pct_of_limit": round((LIMIT - peak) / LIMIT * 100, 4) if peak else None,
-    "peak_le_target": bool(peak) and peak <= TARGET, "oom": events.get("oom"), "oom_kill": events.get("oom_kill"),
-    "events_max": events.get("max"), "events_high": events.get("high"),
-    "oom_killed_flag": summary.get("container_state_end", {}).get("oom_killed"),
-    "lag_le_limit": bool(samples) and summary["observer"]["max_lag_s"] <= LAG_LIMIT,
-    "driver_failures": len(driver.get("failures", [])) if driver else None}
-gate = summary["gate"]
+summary["gate"] = checks.gate_facts(summary.get("after_workload"), summary.get("container_state_end"),
+                                    summary["observer"]["max_lag_s"] if samples else None, driver)
 # Every condition must hold for this single run; missing evidence is a failure, never a pass.
-summary["gate_failures"] = [reason for reason, broken in (
-    ("orchestrator error", bool(summary.get("orchestrator_error"))),
-    ("driver did not finish cleanly", summary.get("driver_exit") != 0 or bool(summary.get("driver_timeout"))),
-    ("memory.peak missing or above target", not gate["peak_le_target"]),
-    ("OOM event recorded", gate["oom"] != "0" or gate["oom_kill"] != "0" or gate["oom_killed_flag"] != "false"),
-    ("memory.max was hit", gate["events_max"] != "0"),
-    ("event-loop lag missing or above limit", not gate["lag_le_limit"]),
-    ("workload reported failures or no result", gate["driver_failures"] != 0),
-    ("credential appeared in logs", bool(summary.get("password_seen_in_logs"))),
-) if broken]
+summary["gate_failures"] = checks.gate_failures(summary, driver, mode=args.mode, require_state=args.require_state)
 summary["finished"] = time.time()
 (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-brief = {k: summary.get(k) for k in ("label", "image_id", "measured_state", "gate", "gate_failures", "orchestrator_error", "cleanup", "driver_exit")}
+brief = {k: summary.get(k) for k in ("label", "mode", "comparison", "image_id", "measured_state", "gate", "gate_failures", "orchestrator_error", "cleanup", "driver_exit")}
 brief["observer"] = {k: v for k, v in summary.get("observer", {}).items() if k != "processes"}
 brief["failures"] = (driver.get("failures") or [])[:12]
 print(json.dumps(brief, indent=1))
