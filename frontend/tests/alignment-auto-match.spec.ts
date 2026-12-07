@@ -17,7 +17,7 @@ function overlap(a: number[], b: number[]) {
   return small > 0 ? area / small : 0;
 }
 
-async function open(page: Page, detections: { bbox: number[]; text: string }[]) {
+async function open(page: Page, detections: { bbox: number[]; text: string }[], beforeOpen?: () => Promise<void>) {
   const state = await mockUX(page, 1, { groundTruth: true }), record = state.record;
   record.global_fields[0].roi = { x1: 0, y1: 0, x2: 600, y2: 400 };
   record.ground_truth_raw = lines.join("\n");
@@ -54,6 +54,7 @@ async function open(page: Page, detections: { bbox: number[]; text: string }[]) 
     Object.assign(record, { full_image_alignment: { [data.run_id]: { ...data, fixed_gt: true, padding_version: 1, source_ground_truth: record.ground_truth_raw, ground_truth_raw: record.ground_truth_raw, confirmed_at: "2026-12-07T00:00:00Z" } } });
     await route.fulfill({ json: record });
   });
+  await beforeOpen?.();
   await page.goto("/workflow/ux-case/ground-truth?edit=1");
   await page.getByRole("button", { name: "ตรวจและจัดตำแหน่ง GT เทียบ DET แต่ละ Pipeline" }).click();
   const dialog = page.getByRole("dialog"), fid = record.runs[0].fields[0].id as string;
@@ -235,4 +236,24 @@ test("the action is not offered when the detector order already matches the posi
   await expect(dialog).toContainText("กรอบตำแหน่งไม่ตรง 0");
   await expect(dialog.getByRole("button", { name: auto, exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "ยืนยัน Field ID สำหรับ Pipeline นี้", exact: true })).toBeEnabled();
+});
+
+test("viewers that open the same page together share one image request", async ({ page }) => {
+  // The backend renders one image at a time and answers 429 to the rest. The dialog shows the page in
+  // two viewers over the page's own viewer: they must not race each other for the same image.
+  const requests = new Map<string, number>();
+  const { dialog } = await open(page, references.map((r, i) => ({ bbox: boxOf(r.roi), text: lines[i] })), async () => {
+    await page.route((url) => url.pathname.endsWith("/image") || url.pathname.endsWith("ux-preview.svg"), async (route) => {
+      const url = route.request().url();
+      requests.set(url, (requests.get(url) ?? 0) + 1);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.fallback();
+    });
+  });
+  await expect(dialog).toContainText("กรอบตำแหน่งไม่ตรง 0");
+  await expect(dialog.getByText("กำลังแสดงเอกสาร", { exact: false })).toHaveCount(0);
+  await expect(dialog.locator("canvas").first()).toBeVisible();
+  // At most one request for the page viewer and one shared by both dialog viewers (three without sharing).
+  expect([...requests.values()].length).toBeGreaterThan(0);
+  for (const count of requests.values()) expect(count).toBeLessThanOrEqual(2);
 });
