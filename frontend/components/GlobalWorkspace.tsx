@@ -1,4 +1,5 @@
 "use client";
+import {fieldOcrStatus} from "@/lib/field-ocr-status";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {useRouter,useSearchParams} from "next/navigation";
@@ -26,14 +27,6 @@ import {isFullImageCase} from "@/lib/full-image-lines";
 import {prefillNotice} from "@/lib/gt-prefill";
 const DocumentViewer=dynamic(()=>import("./DocumentViewer"),{ssr:false});
 const fieldName=(f:GlobalField)=>`Field ${String(f.field_index).padStart(2,"0")}`;
-
-// A-7: a Field is marked "OCR error" only when no Pipeline read it: every latest run that has a
-// result for it failed there. One failing Pipeline next to a successful one is a partial success,
-// which the banner above the viewer and the per-Pipeline evaluation report.
-function failedEverywhere(runs:{fields?:{global_field_id?:string|null;status?:string|null}[]|null}[],fieldId:string){
- const results=runs.flatMap(r=>(r.fields??[]).filter(p=>p.global_field_id===fieldId));
- return results.length>0&&results.every(p=>p.status==="error");
-}
 
 export default function GlobalWorkspace({initialCase,stage}:{initialCase:TestCase;stage:WorkflowStage}){
  const router=useRouter(),[saved,setSaved]=useState(initialCase),[fields,setFields]=useState(initialCase.global_fields??[]);
@@ -153,7 +146,7 @@ export default function GlobalWorkspace({initialCase,stage}:{initialCase:TestCas
  <GlobalFieldEvaluation key={saved.id} fields={fields} saved={saved} runs={latestRuns} mode={mode} documentGT={documentGT} busy={busy} onMode={setMode} onEdit={()=>{setComparison(false);setNotice(false);}}/>
  </>:<div className="grid gap-5 lg:grid-cols-2">
  <section data-testid="preview-column" className={`relative min-w-0 ${stage==="layout"?"lg:min-h-[560px]":"lg:sticky lg:top-4 lg:h-[min(76dvh,760px)] lg:min-h-[560px] lg:self-start"}`}><div className="lg:absolute lg:inset-0">
- <DocumentViewer controlsRef={gtViewControls} globalFieldColor={fullImageGT?"rgba(14,116,144,0.4)":undefined} missingGTFieldIds={stage==="ground-truth"?fields.filter(f=>!f.ground_truth_raw?.trim()).map(f=>f.id):[]} errorFieldIds={fields.filter(f=>failedEverywhere(latestRuns,f.id)).map(f=>f.id)} fillParent showGlobalFieldToggle={stage!=="pipelines"} onClearSelection={()=>{if(!busy){setActiveId(null);setGTIndex(-1);}}} reviewMode={stage==="ground-truth"} imageUrl={api.assetUrl(doc.image_url)} width={doc.width} height={doc.height} roi={fullImageGT?gtReferences[gtIndex]?.roi??null:fullImageMode?null:active?.roi??null} onRoiChange={edit} onManualRoi={r=>add(r,"manual")} globalFields={fullImageGT?gtReferences.flatMap((r,i)=>r.roi?[{id:r.id,field_index:i+1,roi:r.roi}]:[]):fullImageMode?[]:fields} selectedGlobalFieldId={fullImageGT?gtReferences[gtIndex]?.id??null:fullImageMode?null:activeId} showRoiDelete={false} onSelectGlobalField={fullImageGT?id=>{if(busy)return;setMode("per_field");setGTIndex(gtReferences.findIndex(r=>r.id===id));}:selectPreviewField} boxes={[]} selectedBoxId={null} onSelectBox={()=>{}} regionMode={drawing} onRegionModeChange={setDrawing} allowRoi={stage==="layout"&&!fullImageMode&&!locked&&!busy}/>
+ <DocumentViewer controlsRef={gtViewControls} globalFieldColor={fullImageGT?"rgba(14,116,144,0.4)":undefined} missingGTFieldIds={stage==="ground-truth"?fields.filter(f=>!f.ground_truth_raw?.trim()).map(f=>f.id):[]} errorFieldIds={fields.filter(f=>fieldOcrStatus(latestRuns,f.id)==="failed_all").map(f=>f.id)} fillParent showGlobalFieldToggle={stage!=="pipelines"} onClearSelection={()=>{if(!busy){setActiveId(null);setGTIndex(-1);}}} reviewMode={stage==="ground-truth"} imageUrl={api.assetUrl(doc.image_url)} width={doc.width} height={doc.height} roi={fullImageGT?gtReferences[gtIndex]?.roi??null:fullImageMode?null:active?.roi??null} onRoiChange={edit} onManualRoi={r=>add(r,"manual")} globalFields={fullImageGT?gtReferences.flatMap((r,i)=>r.roi?[{id:r.id,field_index:i+1,roi:r.roi}]:[]):fullImageMode?[]:fields} selectedGlobalFieldId={fullImageGT?gtReferences[gtIndex]?.id??null:fullImageMode?null:activeId} showRoiDelete={false} onSelectGlobalField={fullImageGT?id=>{if(busy)return;setMode("per_field");setGTIndex(gtReferences.findIndex(r=>r.id===id));}:selectPreviewField} boxes={[]} selectedBoxId={null} onSelectBox={()=>{}} regionMode={drawing} onRegionModeChange={setDrawing} allowRoi={stage==="layout"&&!fullImageMode&&!locked&&!busy}/>
  </div></section><section data-testid="controls-column" className="min-w-0 space-y-4">
  {stage==="layout"&&<div className="panel panel-body space-y-4 lg:h-full"><h2>จัดการ Global Fields</h2>
  <fieldset disabled={busy} className="space-y-2"><legend className="text-sm font-medium">รูปแบบการส่งภาพ</legend><div className="flex flex-wrap gap-4">{([ ["regions","วาดกรอบ"], ["full_image","ส่งรูปเต็ม"] ] as const).map(([value,label])=><label key={value} className="flex items-center gap-2"><input type="radio" name="layout-mode" value={value} checked={layoutMode===value} onChange={()=>{setLayoutMode(value);setDrawing(false);setSaveMessage("");}}/>{label}</label>)}</div></fieldset>
