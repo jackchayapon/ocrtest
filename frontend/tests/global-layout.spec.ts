@@ -7,6 +7,8 @@ const ids=['mint','hutch_crop','hutch_full','benchmark','thai_ft_v2','hutch_fine
 async function upload(page:Page,pdf=false){
  await page.goto('/');await expect(page.getByTestId('workflow-upload')).toBeVisible();
  const pending=page.waitForResponse(r=>r.url().endsWith('/api/documents')&&r.request().method()==='POST');
+ // The input stays disabled until the upload limits arrive; setInputFiles does not wait for that.
+ await expect(page.locator('input[type=file]')).toBeEnabled();
  await page.locator('input[type=file]').setInputFiles(path.resolve(pdf?'tests/fixtures/two-pages.pdf':'public/sample-document.png'));
  const doc=await(await pending).json();await expect(page.getByAltText('เอกสารที่อัปโหลด')).toBeVisible();
  await expect(page.getByRole('button',{name:'Run OCR',exact:true})).toHaveCount(0);await expect(page.locator('textarea')).toHaveCount(0);
