@@ -76,7 +76,15 @@ def recovery_result():
         correct_text=120, monotonic=True))
 
 
-RESULTS = dict(main=main_result, v3=v3_result, adversarial=adversarial_result, mismatch=mismatch_result, recover=recovery_result)
+def scale_result(mode):
+    fields, pipelines = checks.SCALES[mode]
+    units = fields * pipelines
+    return dict(mode=mode, failures=[], detail_fields=fields, scale_job=dict(
+        JOB, completed_units=units, runs=pipelines, field_outputs=units, field_success=units, unique_outputs=units))
+
+
+RESULTS = dict(main=main_result, v3=v3_result, adversarial=adversarial_result, mismatch=mismatch_result, recover=recovery_result,
+               **{mode: (lambda mode=mode: scale_result(mode)) for mode in ("scale-1x1", "scale-20x1", "scale-40x3", "scale-80x3")})
 EVENTS = {"low": "0", "high": "0", "max": "0", "oom": "0", "oom_kill": "0"}
 LIMITS = {"memory.max": "512000000", "memory.swap.max": "0", "cpu.max": "100000 100000"}
 
@@ -105,11 +113,40 @@ def has(reasons, text):
     return any(text in reason for reason in reasons)
 
 
-@pytest.mark.parametrize("mode", ["main", "v3", "adversarial", "mismatch", "recover"])
+@pytest.mark.parametrize("mode", ["main", "v3", "adversarial", "mismatch", "recover",
+                                  "scale-1x1", "scale-20x1", "scale-40x3", "scale-80x3"])
 def test_an_unbroken_run_of_every_mode_passes(mode):
     assert checks.workload_failures(mode, RESULTS[mode]()) == []
     assert verdict(mode) == []
     assert verdict(mode, require_state="gate-equivalent") == []
+
+
+def test_the_scale_points_are_the_v32_profiling_points_and_80x3_is_the_capacity():
+    assert checks.SCALES == {"scale-1x1": (1, 1), "scale-20x1": (20, 1), "scale-40x3": (40, 3), "scale-80x3": (80, 3)}
+    assert set(checks.SCALES) <= set(checks.MODES) and all(checks.COMPARISON[m] == "baseline-supported" for m in checks.SCALES)
+
+
+@pytest.mark.parametrize("key,value,reason", [
+    ("status", "failed", "job status is 'failed'"),
+    ("completed_units", 119, "119 units completed, expected 120"),
+    ("failed_units", 1, "1 units failed"),
+    ("timed_out", True, "did not finish inside the poll window"),
+    ("monotonic", False, "progress went backwards"),
+    ("field_outputs", 119, "expected 3 / 120 / 120 / 120"),
+    ("field_success", 118, "expected 3 / 120 / 120 / 120"),
+    ("unique_outputs", 119, "expected 3 / 120 / 120 / 120"),
+    ("runs", 2, "expected 3 / 120 / 120 / 120"),
+])
+def test_a_scale_point_that_did_not_do_the_whole_job_fails(key, value, reason):
+    result = scale_result("scale-40x3")
+    result["scale_job"][key] = value
+    assert has(checks.workload_failures("scale-40x3", result), reason)
+    assert has(verdict("scale-40x3", driver=result), reason)
+
+
+def test_a_scale_point_without_its_job_or_detail_fails():
+    assert has(checks.workload_failures("scale-1x1", dict(mode="scale-1x1", failures=[], detail_fields=1)), "job was not created")
+    assert has(checks.workload_failures("scale-20x1", dict(scale_result("scale-20x1"), detail_fields=19)), "lists 19 Fields, expected 20")
 
 
 def test_the_limits_are_the_owner_decision_and_nothing_else():

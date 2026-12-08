@@ -15,6 +15,8 @@ Modes:
                per-error detail the evaluation stores and returns. Baseline endpoints only.
   recover      40x3 job; asks the host orchestrator to SIGKILL/restart the backend after
                committed checkpoints and verifies they survive.
+  scale-FxP    V3.2 profiling points (1x1, 20x1, 40x3, 80x3): one F x P multi-Field job on the
+               2 MP image and the reads of its result, nothing else.
 
 The driver decides nothing about memory. It does decide whether the workload did what it was
 supposed to do (checks.py): a job that failed, timed out or lost a unit is a failed run, and the
@@ -354,6 +356,52 @@ def main_workload():
     return result
 
 
+def scale_workload(mode):
+    """V3.2 profiling point: one F x P multi-Field job on the main workload's 2 MP image, laid out
+    like the main job's first F Fields, and the reads of its result. Nothing before or after it."""
+    count, width = checks.SCALES[mode]
+    result = {"mode": mode, "seed": SEED, "fixtures": {}, "scale": {"fields": count, "pipelines": width}}
+    with phase("startup"):
+        wait_ready()
+        js(call("GET", "/api/health"))
+    with phase("catalog"):
+        ids = [p for p, _ in setup_catalog()][:width]
+        client.post(MOCK + "/diagnostics/profile/sized")
+        client.post(MOCK + "/diagnostics/identity/true")
+    with phase("scale_job"):
+        noise = fixture_noise()
+        result["fixtures"]["noise"] = {"bytes": len(noise), "sha256": hashlib.sha256(noise).hexdigest(), "size": [1632, 1224]}
+        doc = js(call("POST", "/api/documents", label="POST /api/documents (2MP image)",
+                      files={"file": ("synthetic-noise.png", noise, "image/png")}))
+        del noise
+        case = js(call("POST", "/api/test-cases", label="POST /api/test-cases (global)",
+                       json={"document_id": doc["id"], "workflow": "global"}))
+        cid = case["id"]
+        fields = [{"id": str(uuid4()), "field_index": i + 1, "source": "manual", "ground_truth_raw": None,
+                   "roi": {"x1": (i % 10) * 163, "y1": (i // 10) * 153, "x2": (i % 10) * 163 + 163, "y2": (i // 10) * 153 + 153}}
+                  for i in range(count)]
+        call("PUT", f"/api/test-cases/{cid}/global-fields", label="PUT /api/test-cases/{id}/global-fields",
+             json={"fields": fields, "confirmed": True})
+        job, progress, elapsed = run_job(cid, ids)
+        saved = js(call("GET", f"/api/ocr-jobs/{job['job_id']}/results", label="GET /api/ocr-jobs/{id}/results"))
+        outputs = [f for r in saved["runs"] for f in r["fields"]] if saved else []
+        result["scale_job"] = {
+            "status": job["status"], "completed_units": job["completed_units"], "failed_units": job["failed_units"],
+            "attempt_count": job["attempt_count"], "elapsed_s": elapsed, "polls": len(progress), "timed_out": job["timed_out"],
+            "runs": len(saved["runs"]) if saved else None, "field_outputs": len(outputs) if saved else None,
+            "field_success": sum(f["status"] == "success" for f in outputs) if saved else None,
+            # one result per (run, Field): a duplicate would count as an output but not here
+            "unique_outputs": len({(r["id"], f["global_field_id"]) for r in saved["runs"] for f in r["fields"]}) if saved else None,
+            "monotonic": all(a["completed"] <= b["completed"] for a, b in pairwise(progress))}
+    with phase("scale_reads"):
+        detail = js(call("GET", f"/api/test-cases/{cid}", label="GET /api/test-cases/{id}"))
+        result["detail_fields"] = len(detail["global_fields"]) if detail else None
+        call("GET", f"/api/test-cases/{cid}/results", label="GET /api/test-cases/{id}/results")
+        call("GET", "/api/history?limit=20&view=summary")
+    result["gateway"] = gateway_summary()
+    return result
+
+
 def gateway_summary():
     events = client.get(MOCK + "/diagnostics").json()["events"]
     return {"calls": len(events), "max_active_on_start": max((e["active_on_start"] for e in events), default=0),
@@ -676,7 +724,7 @@ def recover_workload():
 if __name__ == "__main__":
     mode = sys.argv[1]
     outcome = {"main": main_workload, "v3": v3_workload, "adversarial": adversarial_workload, "mismatch": mismatch_workload,
-               "recover": recover_workload}[mode]()
+               "recover": recover_workload, **{name: lambda: scale_workload(mode) for name in checks.SCALES}}[mode]()
     # A request that failed is already in FAILURES. So is, from here on, a workload that answered
     # every request and still did not do its job (ARC-3): failed or unfinished job, lost unit, ...
     FAILURES.extend({"phase": "outcome", "label": "outcome", "status": reason} for reason in checks.workload_failures(mode, outcome))
