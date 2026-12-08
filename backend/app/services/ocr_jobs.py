@@ -366,6 +366,10 @@ class JobWorker:
             job = session.get(OCRJob, job_id, options=[defer(OCRJob.prefill_results)])
             checkpoint = Checkpoint(session, job, self.owner)
             cases = TestCaseService(session, self.settings, self.storage)
+            # V3.2: memory freed by earlier requests (an export, a large detail view) can still be
+            # held by the allocator. The first unit's page and line buffers would be placed beside
+            # it; G6 v3 (dev-v3-a01) showed ~12 MB returned only by the trim after the job.
+            release_native_memory()
             try:
                 try:
                     await cases.run(job.test_case_id, job.pipeline_ids, checkpoint=checkpoint)
