@@ -234,22 +234,33 @@ class ImageService:
         Used only by the separate Benchmark DET/REC adapter. The canonical ROI
         supplied to detection is never resized or re-encoded here.
 
-        V3.2: one pixel array per call, not one whole-image conversion per quad. Each quad is
-        warped from exactly the pixels it always was (the prefix or the whole image, as a view
-        of that array), so every PNG is byte-identical to the per-quad conversion.
+        V3.2: line-sized quads share one pixel array per call instead of one whole-image
+        conversion per quad. A quad whose line is larger than a quarter of the image (the whole
+        page, for example) gets its own conversion, released before its PNG is encoded: sharing
+        the array would keep the page alive next to the warped line and its Pillow copy. Each
+        quad is warped from exactly the pixels it always was (the prefix or the whole image), so
+        every PNG is byte-identical to the per-quad conversion.
         """
         plans = [self._quad_plan(image, polygon) for polygon in polygons]  # every quad valid first
         if not plans:
             return []
         if image.mode != "RGB":
-            return [self._warp(np.asarray(region), plan) for plan, region in self._regions(image, plans)]
-        right = max(plan[2][0] for plan in plans)
-        bottom = max(plan[2][1] for plan in plans)
-        pixels = self.rgb_pixels(image, right, bottom)
-        try:
-            return [self._warp(pixels[:h, :w], plan) for plan in plans for (w, h) in [plan[2]]]
-        finally:
-            del pixels
+            return [self._png(self._warped(np.asarray(region), plan)) for plan, region in self._regions(image, plans)]
+        pngs = [None] * len(plans)
+        quarter = image.width * image.height // 4
+        lines = [index for index, plan in enumerate(plans) if plan[1][0] * plan[1][1] <= quarter]
+        if lines:
+            pixels = self.rgb_pixels(image, max(plans[i][2][0] for i in lines), max(plans[i][2][1] for i in lines))
+            try:
+                for index in lines:
+                    width, height = plans[index][2]
+                    pngs[index] = self._png(self._warped(pixels[:height, :width], plans[index]))
+            finally:
+                del pixels
+        for index, plan in enumerate(plans):
+            if pngs[index] is None:
+                pngs[index] = self._png(self._warped(self.rgb_pixels(image, *plan[2]), plan))
+        return pngs
 
     @staticmethod
     def _regions(image, plans):
@@ -257,10 +268,15 @@ class ImageService:
             with closing(image.crop((0, 0, *plan[2]))) as region:
                 yield plan, region
 
-    def _warp(self, source, plan):
+    @staticmethod
+    def _warped(source, plan):
         matrix, size, _ = plan
-        pixels = cv2.warpPerspective(source, matrix, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        with closing(Image.fromarray(pixels)) as crop:
+        return [cv2.warpPerspective(source, matrix, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)]
+
+    def _png(self, warped: list):
+        """Takes the only reference to the warped pixels: they are freed once Pillow has its copy."""
+        crop = Image.fromarray(warped.pop())
+        with closing(crop):
             return self.encode_png(crop)
 
     @staticmethod

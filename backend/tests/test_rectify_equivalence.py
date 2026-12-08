@@ -114,6 +114,55 @@ def test_rectifying_a_large_quad_does_not_hold_the_page_twice():
     assert peak <= 1.5 * 1600 * 1200 * 3
 
 
+def page_quad(image):
+    """The mock Gateway's detection: one quad over the whole page."""
+    w, h = image.size
+    return [[1, 1], [w - 2, 1], [w - 2, h - 2], [1, h - 2]]
+
+
+@pytest.mark.parametrize("size,seed", [((1600, 1200), 21), ((640, 480), 22)])
+def test_page_sized_and_line_quads_in_one_batch_stay_byte_identical(size, seed):
+    images = ImageService(Settings(_env_file=None))
+    image = page(*size, seed)
+    lines = quads(image, 6, seed)
+    w, h = size
+    half = [[w * 0.1, h * 0.1], [w * 0.9, h * 0.1], [w * 0.9, h * 0.9], [w * 0.1, h * 0.9]]  # > a quarter
+    batch = [lines[0], page_quad(image), lines[1], lines[2], half, lines[3], lines[4], lines[5]]
+    assert images.rectify_quads(image, batch) == [reference_rectify_quad(images, image, q) for q in batch]
+    assert images.rectify_quads(image, [page_quad(image)]) == [reference_rectify_quad(images, image, page_quad(image))]
+
+
+def test_a_page_sized_line_is_encoded_after_the_page_pixels_are_released(monkeypatch):
+    """Regression (G6 v3_alignment, dev-v3-23d): the shared array kept the 1600x1200 page alive
+    next to the warped page-sized line and Pillow's copy of it while the PNG was encoded."""
+    import weakref
+    images = ImageService(Settings(_env_file=None))
+    image = page(1600, 1200, 12)
+    converted, alive_at_encode = [], []
+    rgb_pixels, encode_png = images.rgb_pixels, images.encode_png
+
+    def tracked_pixels(*args):
+        array = rgb_pixels(*args)
+        converted.append(weakref.ref(array))
+        return array
+
+    def tracked_encode(crop):
+        alive_at_encode.append(sum(ref() is not None and ref().nbytes >= 1600 * 1200 for ref in converted))
+        return encode_png(crop)
+
+    monkeypatch.setattr(images, "rgb_pixels", tracked_pixels)
+    monkeypatch.setattr(images, "encode_png", tracked_encode)
+    lines = quads(image, 3, 12)
+    batch = [page_quad(image), *lines]
+    pngs = images.rectify_quads(image, batch)
+    observed, conversions = list(alive_at_encode), len(converted)
+    monkeypatch.undo()
+    assert pngs == [reference_rectify_quad(images, image, q) for q in batch]
+    # Encoded first: the three lines (they share one array), then the page-sized one, alone.
+    assert len(observed) == 4 and observed[-1] == 0
+    assert conversions == 2  # one shared conversion for the lines, one for the page-sized quad
+
+
 def test_rgb_pixels_equal_the_array_interface_without_its_double_buffer():
     import tracemalloc
     image = page(1600, 1200, 7)
