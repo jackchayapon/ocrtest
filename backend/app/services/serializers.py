@@ -1,4 +1,5 @@
 from datetime import timezone
+from functools import partial
 
 from app.services.correspondence_scoring import grouped_compare
 from app.services.evaluation_snapshot import (
@@ -9,6 +10,15 @@ from app.services.evaluation_snapshot import (
 )
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
+from app.services.json_response import Deferred
+
+
+def detailed_runs(runs, *, summary=False):
+    """Detailed views of ``runs`` for bounded_json_response only: each run's detail (character
+    events, spans, per-line comparisons of every Field) is built while the response is encoded,
+    one run at a time, instead of every run's detail being alive at once (V3.2). The JSON is
+    byte-for-byte what ``[run_json(run, detail=True) for run in runs]`` encodes to."""
+    return [Deferred(partial(run_json, run, True, summary=summary)) for run in runs]
 
 
 def field_json(field, detail=False, *, summary=False, alignment=None):
@@ -184,6 +194,8 @@ def history_status(record):
 
 
 def test_case_json(record, detail=False, *, summary=False):
+    """``detail=True`` holds Deferred runs (see detailed_runs): send it with bounded_json_response."""
+    active = [run for run in record.runs if not run.archived]
     return {
         "id": record.id,
         "document_id": record.document_id,
@@ -210,7 +222,7 @@ def test_case_json(record, detail=False, *, summary=False):
         "created_at": timestamp(record.created_at),
         "updated_at": timestamp(record.updated_at),
         "categories": [category_json(category) for category in record.categories],
-        "runs": [run_json(run, detail, summary=summary) for run in record.runs if not run.archived],
+        "runs": detailed_runs(active, summary=summary) if detail else [run_json(run, summary=summary) for run in active],
     }
 
 
