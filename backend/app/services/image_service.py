@@ -10,6 +10,11 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import WORKLOAD_LIMITS, Settings
 from app.core.errors import AppError
+from app.core.native_memory import release_native_memory
+
+# A page-sized DET line's own pixel array at least this large is handed back to the OS before
+# the line is encoded. Field crops (163 x 153 in G6) stay far below it: no trim per Field.
+TRIM_BYTES = 1 << 20
 
 SUPPORTED_MIMES = {
     "image/png": "PNG",
@@ -259,7 +264,12 @@ class ImageService:
                 del pixels
         for index, plan in enumerate(plans):
             if pngs[index] is None:
-                pngs[index] = self._png(self._warped(self.rgb_pixels(image, *plan[2]), plan))
+                warped = self._warped(self.rgb_pixels(image, *plan[2]), plan)
+                if plan[2][0] * plan[2][1] * 3 >= TRIM_BYTES:
+                    # glibc keeps the freed page array in its heap; Pillow's copy of the line
+                    # would be placed beside it (measured 19.0 MB instead of 13.4 MB for a page).
+                    release_native_memory()
+                pngs[index] = self._png(warped)
         return pngs
 
     @staticmethod

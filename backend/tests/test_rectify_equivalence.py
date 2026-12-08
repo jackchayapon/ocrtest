@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 
 from app.core.config import Settings
+from app.services import image_service
 from app.services.image_service import ImageService
 
 
@@ -150,8 +151,11 @@ def test_a_page_sized_line_is_encoded_after_the_page_pixels_are_released(monkeyp
         alive_at_encode.append(sum(ref() is not None and ref().nbytes >= 1600 * 1200 for ref in converted))
         return encode_png(crop)
 
+    trims = []
     monkeypatch.setattr(images, "rgb_pixels", tracked_pixels)
     monkeypatch.setattr(images, "encode_png", tracked_encode)
+    monkeypatch.setattr(image_service, "release_native_memory",
+                        lambda: trims.append(sum(ref() is not None for ref in converted)))
     lines = quads(image, 3, 12)
     batch = [page_quad(image), *lines]
     pngs = images.rectify_quads(image, batch)
@@ -161,6 +165,17 @@ def test_a_page_sized_line_is_encoded_after_the_page_pixels_are_released(monkeyp
     # Encoded first: the three lines (they share one array), then the page-sized one, alone.
     assert len(observed) == 4 and observed[-1] == 0
     assert conversions == 2  # one shared conversion for the lines, one for the page-sized quad
+    assert trims == [0]  # once, for the page-sized quad, after its pixels were freed
+
+
+def test_a_small_crop_covered_by_one_quad_is_not_trimmed(monkeypatch):
+    """G6 multi-Field units: a 163 x 153 Field crop whose single DET quad covers it."""
+    images = ImageService(Settings(_env_file=None))
+    crop = page(163, 153, 13)
+    trims = []
+    monkeypatch.setattr(image_service, "release_native_memory", lambda: trims.append(1))
+    assert images.rectify_quads(crop, [page_quad(crop)]) == [reference_rectify_quad(images, crop, page_quad(crop))]
+    assert trims == []
 
 
 def test_rgb_pixels_equal_the_array_interface_without_its_double_buffer():
