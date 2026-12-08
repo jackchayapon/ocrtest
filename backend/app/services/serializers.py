@@ -10,7 +10,7 @@ from app.services.evaluation_snapshot import (
 )
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
-from app.services.json_response import Deferred
+from app.services.json_response import Deferred, encoded
 
 
 def detailed_runs(runs, *, summary=False):
@@ -154,14 +154,23 @@ def run_json(record, detail=False, *, summary=False):
         # Aligned text cannot be rebuilt by a client from final_text, so it accompanies the
         # snapshot in every view; unaligned bulk views stay lean (final_text is the prediction).
         pairs = scored_pairs(snapshot, alignment)
+        comparison = (grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}
+        if detail:
+            # Only reached through detailed_runs (bounded_json_response). The character events and
+            # spans are encoded as soon as they exist, so the per-line comparisons below are built
+            # without them alive (Mismatch: 28.5 MB + 28.5 MB peak per run before V3.2).
+            for key in ("events", "spans"):
+                if key in comparison:
+                    comparison[key] = encoded(comparison[key])
         data["document_evaluation"] = {
             **snapshot,
-            **((grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}),
+            **comparison,
             "prediction": prediction, "ground_truth_raw": reference, "line_confidences": confidences}
+        del comparison
         if detail and "line_evaluations" in snapshot:
             from app.services.line_evaluation import line_evaluations
-            data["document_evaluation"]["line_evaluations"] = line_evaluations(
-                prediction, reference, detail=True)
+            data["document_evaluation"]["line_evaluations"] = encoded(line_evaluations(
+                prediction, reference, detail=True))
     metrics = {item.text_kind: metrics_json(item) for item in record.metric_records}
     return {
         **data,

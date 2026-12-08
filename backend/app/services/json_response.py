@@ -25,6 +25,22 @@ class Deferred:
         self.build, self.blob, self.size = build, None, None
 
 
+def response_encoder():
+    """The one JSON encoding of every bounded response."""
+    return json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder)
+
+
+def encoded(value):
+    """``value`` encoded and compressed now, as a Deferred to put where ``value`` was.
+
+    For a large part of a value that is still being built (the character events of a run):
+    once encoded it is held compressed, so the rest of the value is built without it alive.
+    Only for values sent by bounded_json_response."""
+    deferred = Deferred(lambda: value)
+    _encode_deferred(deferred, response_encoder())
+    return deferred
+
+
 def _has_deferred(value):
     if isinstance(value, Deferred):
         return True
@@ -78,8 +94,16 @@ def _encode_deferred(deferred, encoder):
             parts.append(out)
 
     def write(value):
-        nonlocal pending
+        nonlocal pending, size
         for piece in _pieces(value, encoder):
+            if isinstance(piece, Deferred) and piece.blob is not None:  # encoded earlier
+                flush()
+                for data in _inflate(piece.blob):
+                    size += len(data)
+                    out = compressor.compress(data)
+                    if out:
+                        parts.append(out)
+                continue
             if isinstance(piece, Deferred):
                 built, piece.build = piece.build(), None
                 write(built)
@@ -109,7 +133,7 @@ def _inflate(blob):
 
 
 def bounded_json_response(value):
-    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder)
+    encoder = response_encoder()
 
     def encoded():
         for piece in _pieces(value, encoder):
@@ -124,7 +148,8 @@ def bounded_json_response(value):
     size = 0
     for piece in _pieces(value, encoder):
         if isinstance(piece, Deferred):
-            _encode_deferred(piece, encoder)
+            if piece.blob is None:
+                _encode_deferred(piece, encoder)
             size += piece.size
         else:
             size += len(piece.encode("utf-8"))

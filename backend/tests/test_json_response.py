@@ -134,6 +134,46 @@ def test_a_failing_deferred_value_fails_before_success_headers_are_created():
         json_response.bounded_json_response({"runs": [json_response.Deferred(lambda: {"ok": 1}), json_response.Deferred(broken)]})
 
 
+def eager_case_body(client, case_id, monkeypatch):
+    """Bytes of the V3.1 construction of a detailed test case: nothing deferred or pre-encoded."""
+    from app.repositories.benchmark_repository import BenchmarkRepository
+    from app.services import serializers
+    with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
+        patch.setattr(serializers, "encoded", lambda value: value)
+        record = BenchmarkRepository(session).test_case(case_id)
+        runs = [serializers.run_json(r, detail=True) for r in record.runs if not r.archived]
+        return JSONResponse(json_response.jsonable_encoder({**serializers.test_case_json(record), "runs": runs})).body, runs
+
+
+def test_full_image_v1_and_v2_detail_is_byte_identical(client, document, registered_catalog, settings, monkeypatch):
+    """Whole-document detail with per-line comparisons, scored by v2 groups (grouped_compare)
+    and by v1 (compare_field): the evaluate response equals the eager construction byte for byte."""
+    from tests.test_evaluation_contract_v2_api import _v2
+    from tests.test_full_image_alignment import setup_case
+    root, field, run_id, payload = setup_case(client, document, settings)
+    fid = next(r for r in client.get(root).json()["runs"] if r["id"] == run_id)["fields"][0]["id"]
+    box = [f"{fid}:{i}" for i in range(3)]
+    decision = _v2(payload, [([box[1]], ["gt-0"]), ([box[0]], ["gt-1"])], extra=[box[2]])
+    assert client.put(root + "/full-image-alignment", json=decision).status_code == 200
+    evaluate = dict(mode="auto", global_field_ids=[field["id"]], require_complete_gt=True)
+    v2 = client.post(root + "/evaluate", json=evaluate)
+    expected, runs = eager_case_body(client, root.rsplit("/", 1)[1], monkeypatch)
+    target = next(r for r in runs if r["id"] == run_id)["document_evaluation"]
+    assert target["contract_version"] == 2 and len(target["line_evaluations"]) == 4 and target["events"]
+    assert v2.status_code == 200 and v2.content == expected
+    assert client.get(root).content == expected[:-1] + b',"source_available":true}'
+
+    assert client.delete(root + "/full-image-alignment/" + run_id).status_code == 200
+    payload["overrides"] = [dict(box_id=fid + ":0", reference_id="gt-1"), dict(box_id=fid + ":1", reference_id="gt-0"),
+                            dict(box_id=fid + ":2", reference_id=None)]
+    assert client.put(root + "/full-image-alignment", json=payload).status_code == 200
+    v1 = client.post(root + "/evaluate", json=evaluate)
+    expected, runs = eager_case_body(client, root.rsplit("/", 1)[1], monkeypatch)
+    target = next(r for r in runs if r["id"] == run_id)["document_evaluation"]
+    assert "contract_version" not in target and target["line_evaluations"] and target["spans"]
+    assert v1.status_code == 200 and v1.content == expected
+
+
 def test_every_route_with_deferred_runs_sends_them_through_bounded_json_response():
     """Deferred runs are encodable only by bounded_json_response; FastAPI's own encoder would 500."""
     import ast
@@ -188,10 +228,11 @@ def test_evaluate_builds_the_detail_of_one_run_at_a_time(client, document, monke
     assert alive == [0, 0, 0]
 
 
-def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, document):
+def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, document, monkeypatch):
     """Every route that sends detailed runs sends the bytes the V3.1 eager construction encodes to,
     with per-field and whole-document character detail present."""
     from app.repositories.benchmark_repository import BenchmarkRepository
+    from app.services import serializers
     from app.services.serializers import run_json, test_case_json
     from tests.test_global_layout import layout
     from tests.test_ocr_jobs import pipeline, submit, wait_job
@@ -207,7 +248,9 @@ def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, documen
     assert evaluated.status_code == whole.status_code == 200
 
     def expected(shape):
-        with client.app.state.database.session_factory() as session:
+        # The V3.1 construction: every value built eagerly, nothing encoded ahead of time.
+        with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
+            patch.setattr(serializers, "encoded", lambda value: value)
             record = BenchmarkRepository(session).test_case(case["id"])
             runs = [run_json(r, detail=True) for r in record.runs if not r.archived]
             assert len(runs) == 2 and all(r["fields"][0]["evaluation"]["events"] is not None for r in runs)
