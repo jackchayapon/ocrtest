@@ -191,7 +191,8 @@ try:
     with (out / "driver-stdout.log").open("w", encoding="utf-8") as log:
         proc = subprocess.Popen(driver_cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
         killed = False
-        deadline = time.time() + 2700
+        scale = checks.SCALES.get(args.mode)
+        deadline = time.time() + max(2700, 3 * scale[0] * scale[1] + 900 if scale else 0)
         while proc.poll() is None:
             if time.time() > deadline:
                 proc.kill()

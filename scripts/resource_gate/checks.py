@@ -17,12 +17,17 @@ LIMIT, TARGET, LAG_LIMIT, DELTA_LIMIT = 512_000_000, 409_600_000, 1.0, 4_096_000
 # reads of its result, nothing else. "main" stays the 80 x 3 gate workload; scale-80x3 is the
 # same job without the phases around it, so the four points are comparable with each other.
 SCALES = {"scale-1x1": (1, 1), "scale-20x1": (20, 1), "scale-40x3": (40, 3), "scale-80x3": (80, 3)}
+# V3.4 capacity points (owner target 240 Fields x 5 Pipelines). 300x5 and 480x5 exceed the
+# application limit: exploratory only, against an image built with raised constants.
+SCALES_V34 = {"scale-20x5": (20, 5), "scale-80x5": (80, 5), "scale-120x5": (120, 5), "scale-240x5": (240, 5),
+              "scale-300x5": (300, 5), "scale-480x5": (480, 5)}
+SCALES = {**SCALES, **SCALES_V34}
 MODES = ("main", "v3", "recover", "adversarial", "mismatch", *SCALES)
 # What a run of each mode can be used for. "main" is the workload both the baseline and the
 # candidate support, so only it carries a baseline comparison. The others exercise code the
 # baseline does not have (or a defect it does not have): absolute gates only.
 COMPARISON = {"main": "baseline-supported", "recover": "baseline-supported", "mismatch": "baseline-supported",
-              "v3": "candidate-only", "adversarial": "candidate-only", **dict.fromkeys(SCALES, "baseline-supported")}
+              "v3": "candidate-only", "adversarial": "candidate-only", **dict.fromkeys(SCALES, "baseline-supported"), **dict.fromkeys(SCALES_V34, "candidate-only")}
 STATES = ("gate-equivalent", "cold", "natural")
 
 

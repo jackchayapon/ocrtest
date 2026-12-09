@@ -151,7 +151,7 @@ def wait_ready(seconds=120):
     raise RuntimeError("backend not ready")
 
 
-def setup_catalog():
+def setup_catalog(count=3):
     models = js(call("GET", "/api/pipelines/models?fresh=true")) or []
     ids = {}
     for kind, version, weight in [("det", "6", "baseline"), ("det", "6", "thai_ft_v2"), ("rec", "5", "baseline"),
@@ -166,7 +166,10 @@ def setup_catalog():
         ids[(kind, version, weight)] = found["id"]
     specs = [("det_rec", ("det", "6", "baseline"), ("rec", "5", "baseline"), "v5 baseline"),
              ("det_rec", ("det", "6", "thai_ft_v2"), ("rec", "5", "thai_ft_v4"), "v5 thai_ft_v4"),
-             ("rec", None, ("rec", "6", "thai_ft_v1"), "v6 thai_ft_v1")]
+             ("rec", None, ("rec", "6", "thai_ft_v1"), "v6 thai_ft_v1"),
+             # V3.4 capacity points only (count > 3); the first three stay the gate's catalog.
+             ("det_rec", ("det", "6", "baseline"), ("rec", "6", "thai_ft_v1"), "v6 thai_ft_v1 det"),
+             ("rec", None, ("rec", "5", "thai_ft_v4"), "v5 thai_ft_v4 rec")][:count]
     pipelines = []
     for index, (mode, det, rec, suffix) in enumerate(specs):
         config = js(call("POST", "/api/pipelines", json={
@@ -365,7 +368,7 @@ def scale_workload(mode):
         wait_ready()
         js(call("GET", "/api/health"))
     with phase("catalog"):
-        ids = [p for p, _ in setup_catalog()][:width]
+        ids = [p for p, _ in setup_catalog(max(3, width))][:width]
         client.post(MOCK + "/diagnostics/profile/sized")
         client.post(MOCK + "/diagnostics/identity/true")
     with phase("scale_job"):
@@ -377,12 +380,16 @@ def scale_workload(mode):
         case = js(call("POST", "/api/test-cases", label="POST /api/test-cases (global)",
                        json={"document_id": doc["id"], "workflow": "global"}))
         cid = case["id"]
+        # Up to 80 Fields: the main job's 10 x 8 grid of 163 x 153 cells. More Fields: a finer
+        # grid over the same 1632 x 1224 image (240 -> 20 x 12 cells of 81 x 102).
+        cols = 10 if count <= 80 else 20 if count <= 240 else 30
+        w, h = (163, 153) if count <= 80 else (1632 // cols, 1224 // -(-count // cols))
         fields = [{"id": str(uuid4()), "field_index": i + 1, "source": "manual", "ground_truth_raw": None,
-                   "roi": {"x1": (i % 10) * 163, "y1": (i // 10) * 153, "x2": (i % 10) * 163 + 163, "y2": (i // 10) * 153 + 153}}
+                   "roi": {"x1": (i % cols) * w, "y1": (i // cols) * h, "x2": (i % cols) * w + w, "y2": (i // cols) * h + h}}
                   for i in range(count)]
         call("PUT", f"/api/test-cases/{cid}/global-fields", label="PUT /api/test-cases/{id}/global-fields",
              json={"fields": fields, "confirmed": True})
-        job, progress, elapsed = run_job(cid, ids)
+        job, progress, elapsed = run_job(cid, ids, timeout=max(1500, 2 * count * width))
         saved = js(call("GET", f"/api/ocr-jobs/{job['job_id']}/results", label="GET /api/ocr-jobs/{id}/results"))
         outputs = [f for r in saved["runs"] for f in r["fields"]] if saved else []
         result["scale_job"] = {

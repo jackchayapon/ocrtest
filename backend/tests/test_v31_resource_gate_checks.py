@@ -122,8 +122,12 @@ def test_an_unbroken_run_of_every_mode_passes(mode):
 
 
 def test_the_scale_points_are_the_v32_profiling_points_and_80x3_is_the_capacity():
-    assert checks.SCALES == {"scale-1x1": (1, 1), "scale-20x1": (20, 1), "scale-40x3": (40, 3), "scale-80x3": (80, 3)}
-    assert set(checks.SCALES) <= set(checks.MODES) and all(checks.COMPARISON[m] == "baseline-supported" for m in checks.SCALES)
+    v32 = {"scale-1x1": (1, 1), "scale-20x1": (20, 1), "scale-40x3": (40, 3), "scale-80x3": (80, 3)}
+    assert {m: checks.SCALES[m] for m in v32} == v32
+    assert checks.SCALES_V34 == {"scale-20x5": (20, 5), "scale-80x5": (80, 5), "scale-120x5": (120, 5),
+                                 "scale-240x5": (240, 5), "scale-300x5": (300, 5), "scale-480x5": (480, 5)}
+    assert set(checks.SCALES) <= set(checks.MODES) and all(checks.COMPARISON[m] == "baseline-supported" for m in v32)
+    assert all(checks.COMPARISON[m] == "candidate-only" for m in checks.SCALES_V34)
 
 
 @pytest.mark.parametrize("key,value,reason", [
