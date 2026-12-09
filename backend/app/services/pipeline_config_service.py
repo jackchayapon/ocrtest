@@ -20,7 +20,8 @@ class PipelineConfigService:
                 raise AppError("Edit model and routing options through the pipeline definition", 422)
             for key, value in values.items():
                 setattr(config, key, value)
-            config.last_connection_status = None
+            if set(values) - {"enabled"}:
+                config.last_connection_status = None
             return self.repository.save(config)
         adapter = PipelineManager.adapter_classes.get(pipeline_id)
         if adapter is None:

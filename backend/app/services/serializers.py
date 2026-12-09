@@ -235,9 +235,13 @@ def test_case_json(record, detail=False, *, summary=False):
     }
 
 
-def config_json(record, settings=None):
+def config_json(record, settings=None, provider_states=None):
     from app.services.dynamic_pipeline_service import model_json
+    from app.services.pipeline_availability import states_for, unavailable_reason
     external = record.execution_mode == "external_api"
+    if provider_states is None:
+        provider_states = states_for(record, settings) if external else {}
+    reason = unavailable_reason(record, provider_states)
     keys = (
         "id",
         "pipeline_id",
@@ -259,6 +263,9 @@ def config_json(record, settings=None):
         "integrated_options": None if external else record.integrated_options,
         **({"external_provider": record.integrated_options} if external else {}),
         "source": record.source,
+        # Backend-authoritative availability for NEW OCR execution (pipeline AND provider).
+        "effective_enabled": reason is None,
+        "unavailable_reason": reason,
         "det_model_id": record.det_model_id,
         "rec_model_id": record.rec_model_id,
         "det_model": model_json(record.det_model),

@@ -8,6 +8,7 @@ from app.schemas.contracts import PipelineConfigUpdate
 from app.schemas.dynamic_pipelines import DynamicPipelineInput, OCRModelInput
 from app.services.config_cache import catalog
 from app.services.dynamic_pipeline_service import DynamicPipelineService, model_json
+from app.services.pipeline_availability import provider_states
 from app.services.pipeline_config_service import PipelineConfigService
 from app.services.serializers import config_json
 
@@ -55,9 +56,16 @@ def update_definition(pipeline_id: str, data: DynamicPipelineInput, request: Req
 
 
 @router.get("")
-def pipelines(request: Request, fresh: bool = False):
-    return catalog(request, "pipelines", lambda s: [config_json(c, request.app.state.settings)
-        for c in BenchmarkRepository(s).configs()], fresh=fresh)
+def pipelines(request: Request, fresh: bool = False, available: bool = False):
+    settings = request.app.state.settings
+
+    def load(session):
+        states = provider_states(session, settings)
+        return [config_json(c, settings, states) for c in BenchmarkRepository(session).configs()]
+
+    values = catalog(request, "pipelines", load, fresh=fresh)
+    # OCR selection asks for available=true; Settings lists every configured pipeline.
+    return [value for value in values if value["effective_enabled"]] if available else values
 
 
 @router.get("/{pipeline_id}")

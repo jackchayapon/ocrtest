@@ -19,6 +19,7 @@ from sqlalchemy.orm import defer, noload
 from app.core.errors import AppError
 from app.core.native_memory import release_native_memory
 from app.db.models import OCRJob, OCRModel, PipelineConfig, PipelineRun, TestCase, now
+from app.services.pipeline_availability import require_available
 
 ACTIVE = ("queued", "running")
 LEASE_SECONDS = 90
@@ -172,8 +173,9 @@ def enqueue(cases, case_id, pipeline_ids, key):
     if any(p not in configured for p in pipeline_ids):
         raise AppError("Pipeline not found", 404)
     configs = [configured[p] for p in pipeline_ids]
-    if any(not c.enabled for c in configs):
-        raise AppError("Selected pipeline is disabled", 409)
+    # Re-validated at submission: a stale browser selection cannot start a disabled
+    # pipeline or one whose external provider is disabled.
+    require_available(session, cases.settings, configs)
     if case.workflow == "global" and (not case.layout_confirmed_at or not case.global_fields):
         raise AppError("Confirm a non-empty Global Layout before running OCR", 409)
     # Validate availability only; image decoding/inference belongs to the worker.

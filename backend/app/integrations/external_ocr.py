@@ -95,7 +95,8 @@ def validate_url(url, development=False):
     return parts
 
 
-def providers(settings, include_disabled=False):
+def env_providers(settings):
+    """Providers registered in the server environment (no database access)."""
     try:
         raw = json.loads(settings.external_ocr_providers.get_secret_value())
         if not isinstance(raw, dict) or len(raw) > 20:
@@ -113,6 +114,11 @@ def providers(settings, include_disabled=False):
             result[key] = provider
     except (ValueError, TypeError):
         raise AppError("External OCR provider registry is invalid. Contact the server operator.", 503) from None
+    return result
+
+
+def providers(settings, include_disabled=False):
+    result = env_providers(settings)
     factory = settings._external_provider_sessions
     if factory:
         from sqlalchemy import select

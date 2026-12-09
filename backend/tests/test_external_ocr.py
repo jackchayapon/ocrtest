@@ -225,8 +225,12 @@ def test_failure_isolation_and_registration_change(client, case, external, setti
     from pydantic import SecretStr
     settings.external_ocr_providers = SecretStr(json.dumps({"openthai": {**REGISTRATION, "endpoint": "https://changed.example/ocr"}}))
     previous_calls = len(calls)
-    next_job = submit(client, case, [external_id])
-    assert wait_job(client, next_job["job_id"])["status"] == "failed"
+    # V3.3: an invalid/changed registration makes the provider unavailable, so a NEW job is
+    # rejected at submission instead of being accepted and failing later. No upstream call.
+    rejected = client.post(f"/api/test-cases/{case['id']}/jobs",
+                           json={"pipelines": [external_id], "idempotency_key": "after-registration-change"})
+    assert rejected.status_code == 409, rejected.text
+    assert client.get(f"/api/pipelines/{external_id}").json()["effective_enabled"] is False
     assert len(calls) == previous_calls
 
 
