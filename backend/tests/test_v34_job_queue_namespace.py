@@ -77,6 +77,36 @@ def test_namespaced_worker_ignores_plain_jobs(client, document, monkeypatch):
     assert worker.claim()[0] == jid
 
 
+def test_case_guards_span_namespaces(client, document, monkeypatch):
+    """One active job per case and the mutation guards also hold across deployments."""
+    case, _ = layout(client, document)
+    pid = pipeline(client)
+    worker, create = paused_worker(client)
+    use_queue(monkeypatch, "")  # e.g. a production job on this case
+    plain = create(case, [pid])
+    use_queue(monkeypatch, "s34")
+    response = client.post(f"/api/test-cases/{case['id']}/jobs", json={"pipelines": [pid], "idempotency_key": "other"})
+    assert response.status_code == 409, response.text  # not adopted, not a second active job
+    assert client.delete(f"/api/test-cases/{case['id']}").status_code == 409
+    assert client.put(f"/api/test-cases/{case['id']}/global-fields",
+                      json={"fields": [], "confirmed": False}).status_code == 409
+    with worker.database.session_factory() as session:
+        session.get(OCRJob, plain).status = "completed"
+        session.commit()
+    staged = create(case, [pid])
+    assert stored_status(worker, staged) == "s34:queued"
+    use_queue(monkeypatch, "")  # and the reverse direction, for code that has these guards
+    assert client.delete(f"/api/test-cases/{case['id']}").status_code == 409
+    response = client.post(f"/api/test-cases/{case['id']}/jobs", json={"pipelines": [pid], "idempotency_key": "x"})
+    assert response.status_code == 409, response.text
+    # Idempotency: the same key within the namespace returns the same job.
+    use_queue(monkeypatch, "s34")
+    with worker.database.session_factory() as session:
+        key = session.get(OCRJob, staged).idempotency_key
+    again = client.post(f"/api/test-cases/{case['id']}/jobs", json={"pipelines": [pid], "idempotency_key": key})
+    assert again.status_code == 202 and again.json()["job_id"] == staged
+
+
 def test_default_namespace_keeps_the_existing_statuses():
     env = {k: v for k, v in os.environ.items() if k != "OCR_JOB_QUEUE"}
     code = "from app.services import ocr_jobs as j; print(j.QUEUED, j.RUNNING)"

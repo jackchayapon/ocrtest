@@ -129,9 +129,20 @@ def job_json(job):
     }
 
 
+def any_active():
+    """Active in any namespace. Claims stay per namespace, but one active job per case and
+    the case mutation guards span every deployment sharing the database: the partial unique
+    index uq_ocr_job_active_case only covers the plain statuses."""
+    return or_(
+        OCRJob.status.in_(("queued", "running")),
+        OCRJob.status.like("%:queued"),
+        OCRJob.status.like("%:running"),
+    )
+
+
 def active_job(session, case_id):
     return session.scalar(
-        select(OCRJob).where(OCRJob.test_case_id == case_id, OCRJob.status.in_(ACTIVE))
+        select(OCRJob).where(OCRJob.test_case_id == case_id, any_active()).limit(1)
     )
 
 
@@ -141,7 +152,7 @@ def has_active_jobs(session, case_ids):
             select(OCRJob.id)
             .where(
                 OCRJob.test_case_id.in_(case_ids),
-                OCRJob.status.in_(ACTIVE),
+                any_active(),
             )
             .limit(1)
         )
@@ -175,7 +186,8 @@ def enqueue(cases, case_id, pipeline_ids, key):
         return existing
     existing = active_job(session, case_id)
     if existing:
-        if existing.pipeline_ids != pipeline_ids:
+        # A job of another deployment (namespace) is never adopted as this request's job.
+        if existing.status not in ACTIVE or existing.pipeline_ids != pipeline_ids:
             raise AppError("Another OCR job is active for this test case", 409)
         return existing
     cases.validate_workload(case, pipeline_ids)
