@@ -10,6 +10,11 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import WORKLOAD_LIMITS, Settings
 from app.core.errors import AppError
+from app.core.native_memory import release_native_memory
+
+# A page-sized DET line's own pixel array at least this large is handed back to the OS before
+# the line is encoded. Field crops (163 x 153 in G6) stay far below it: no trim per Field.
+TRIM_BYTES = 1 << 20
 
 SUPPORTED_MIMES = {
     "image/png": "PNG",
@@ -203,11 +208,10 @@ class ImageService:
         return width, height
 
     def rectify_quad(self, image: Image.Image, polygon) -> bytes:
-        """Lossless line PNG from a DET quadrilateral ordered TL, TR, BR, BL.
+        """Lossless line PNG from a DET quadrilateral ordered TL, TR, BR, BL."""
+        return self.rectify_quads(image, [polygon])[0]
 
-        Used only by the separate Benchmark DET/REC adapter. The canonical ROI
-        supplied to detection is never resized or re-encoded here.
-        """
+    def _quad_plan(self, image, polygon):
         quad = np.asarray(polygon, dtype=np.float32)
         if (quad.shape != (4, 2) or not np.isfinite(quad).all()
                 or not cv2.isContourConvex(quad) or abs(cv2.contourArea(quad)) < 1
@@ -221,15 +225,78 @@ class ImageService:
         matrix = cv2.getPerspectiveTransform(quad, target)
         right = min(image.width, int(np.ceil(quad[:, 0].max())) + 4)
         bottom = min(image.height, int(np.ceil(quad[:, 1].max())) + 4)
-        if right * bottom <= image.width * image.height // 4:
-            # Keep origin(0,0) and the EXACT matrix. Translating a tight bounding
-            # box can change OpenCV's fractional rounding and OCR crop pixels.
-            # Four extra pixels cover cubic interpolation; no sampled border changes.
-            with closing(image.crop((0, 0, right, bottom))) as prefix:
-                pixels = cv2.warpPerspective(np.asarray(prefix), matrix, (width, height),
-                                             flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        else:
-            pixels = cv2.warpPerspective(np.asarray(image), matrix, (width, height),
-                                         flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        with closing(Image.fromarray(pixels)) as crop:
+        # Keep origin(0,0) and the EXACT matrix. Translating a tight bounding
+        # box can change OpenCV's fractional rounding and OCR crop pixels.
+        # Four extra pixels cover cubic interpolation; no sampled border changes.
+        # A small quad samples the prefix (0, 0, right, bottom), a large one the whole image.
+        prefix = right * bottom <= image.width * image.height // 4
+        source = (right, bottom) if prefix else (image.width, image.height)
+        return matrix, (width, height), source
+
+    def rectify_quads(self, image: Image.Image, polygons) -> list[bytes]:
+        """Lossless line PNGs from DET quadrilaterals ordered TL, TR, BR, BL.
+
+        Used only by the separate Benchmark DET/REC adapter. The canonical ROI
+        supplied to detection is never resized or re-encoded here.
+
+        V3.2: line-sized quads share one pixel array per call instead of one whole-image
+        conversion per quad. A quad whose line is larger than a quarter of the image (the whole
+        page, for example) gets its own conversion, released before its PNG is encoded: sharing
+        the array would keep the page alive next to the warped line and its Pillow copy. Each
+        quad is warped from exactly the pixels it always was (the prefix or the whole image), so
+        every PNG is byte-identical to the per-quad conversion.
+        """
+        plans = [self._quad_plan(image, polygon) for polygon in polygons]  # every quad valid first
+        if not plans:
+            return []
+        if image.mode != "RGB":
+            return [self._png(self._warped(np.asarray(region), plan)) for plan, region in self._regions(image, plans)]
+        pngs = [None] * len(plans)
+        quarter = image.width * image.height // 4
+        lines = [index for index, plan in enumerate(plans) if plan[1][0] * plan[1][1] <= quarter]
+        if lines:
+            pixels = self.rgb_pixels(image, max(plans[i][2][0] for i in lines), max(plans[i][2][1] for i in lines))
+            try:
+                for index in lines:
+                    width, height = plans[index][2]
+                    pngs[index] = self._png(self._warped(pixels[:height, :width], plans[index]))
+            finally:
+                del pixels
+        for index, plan in enumerate(plans):
+            if pngs[index] is None:
+                warped = self._warped(self.rgb_pixels(image, *plan[2]), plan)
+                if plan[2][0] * plan[2][1] * 3 >= TRIM_BYTES:
+                    # glibc keeps the freed page array in its heap; Pillow's copy of the line
+                    # would be placed beside it (measured 19.0 MB instead of 13.4 MB for a page).
+                    release_native_memory()
+                pngs[index] = self._png(warped)
+        return pngs
+
+    @staticmethod
+    def _regions(image, plans):
+        for plan in plans:
+            with closing(image.crop((0, 0, *plan[2]))) as region:
+                yield plan, region
+
+    @staticmethod
+    def _warped(source, plan):
+        matrix, size, _ = plan
+        return [cv2.warpPerspective(source, matrix, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)]
+
+    def _png(self, warped: list):
+        """Takes the only reference to the warped pixels: they are freed once Pillow has its copy."""
+        crop = Image.fromarray(warped.pop())
+        with closing(crop):
             return self.encode_png(crop)
+
+    @staticmethod
+    def rgb_pixels(image: Image.Image, width: int, height: int):
+        """RGB pixels of the region (0, 0, width, height) as one uint8 array, filled in row
+        stripes of about 1 MiB. ``np.asarray(image)`` goes through Image.tobytes(), which holds
+        the encoded chunks and their join at once (twice the region) before numpy wraps them."""
+        pixels = np.empty((height, width, 3), dtype=np.uint8)
+        step = max(1, (1 << 20) // (width * 3))
+        for top in range(0, height, step):
+            with closing(image.crop((0, top, width, min(height, top + step)))) as stripe:
+                pixels[top:top + stripe.height] = np.asarray(stripe)
+        return pixels

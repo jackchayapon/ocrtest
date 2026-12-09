@@ -97,7 +97,6 @@ export default function HistoryPage() {
       </InsightDialog>}
       <PageHeader
         title="ประวัติการทดสอบ"
-        description="ค้นหาเอกสาร เปิดผลล่าสุด และจัดการชุดทดสอบที่บันทึกไว้"
         actions={
           <>
             <Link className="button secondary" href="/matrix">เปรียบเทียบผล</Link>
@@ -305,7 +304,7 @@ export default function HistoryPage() {
                   ? "ไม่พบประวัติตามตัวกรองนี้"
                   : "ยังไม่มีประวัติการทดสอบ"
               }
-              description="ผล OCR และข้อความอ้างอิงที่บันทึกจะปรากฏที่นี่ เพื่อเปิดตรวจและเปรียบเทียบได้ภายหลัง"
+              description="ยังไม่มีชุดทดสอบที่บันทึก"
               action={
                 <Link className="button primary" href="/">
                   เริ่มทดสอบ OCR

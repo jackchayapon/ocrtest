@@ -30,7 +30,7 @@ from app.services.field_service import FieldService
 from app.services.global_layout_service import GlobalLayoutService
 from app.services.json_response import bounded_json_response
 from app.services.ocr_jobs import ensure_not_running, has_active_jobs
-from app.services.serializers import field_json, run_json, test_case_json
+from app.services.serializers import detailed_runs, field_json, run_json, test_case_json
 from app.services.spatial_comparison import compare_spatial
 
 router = APIRouter(prefix="/test-cases")
@@ -210,7 +210,7 @@ async def delete_test_case(case_id: UUID, service: CaseServiceDep, request: Requ
 def get_results(case_id: UUID, repository: RepoDep):
     return bounded_json_response({
         "test_case_id": str(case_id),
-        "runs": [run_json(run, detail=True) for run in repository.test_case(str(case_id)).runs if not run.archived],
+        "runs": detailed_runs([run for run in repository.test_case(str(case_id)).runs if not run.archived]),
     })
 
 

@@ -23,7 +23,7 @@ test("supported workload is visible and original sample dimensions survive uploa
  expect(limits.max_image_pixels).toBe(2_000_000);expect(limits.max_upload_mb).toBe(10);
  await page.goto("/");
  const notice=page.getByTestId("workload-limits");await expect(notice).toContainText("2 MP");
- await expect(notice).toContainText("20 หน้า");await expect(notice).toContainText("80 Fields และ 3 Pipelines");
+ await expect(notice).toContainText("20 หน้า");await expect(notice).toContainText("240 Fields และ 5 Pipelines");
  await expect(notice).not.toContainText("ไม่เกิน 24");
  await expect(notice).toContainText("128 DET regions");
  const pending=page.waitForResponse(r=>r.url().endsWith("/api/documents")&&r.request().method()==="POST");

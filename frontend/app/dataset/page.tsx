@@ -91,7 +91,7 @@ export default function DatasetPage() {
     <div className="page-stack">
       <PageHeader
         title="Dataset Builder"
-        description="เตรียมข้อมูลสำหรับ train จากภาพต้นฉบับและ Ground Truth ที่ยืนยันแล้ว · เรียงล่าสุดก่อน"
+        description="ภาพต้นฉบับ + Ground Truth ที่ยืนยันแล้ว สำหรับ train"
         actions={
           <button
             className="button primary"
@@ -244,7 +244,7 @@ export default function DatasetPage() {
         ) : error ? null : (
           <EmptyState
             title="ยังไม่มีตัวอย่างที่พร้อมส่งออก"
-            description="บันทึก ROI และยืนยัน Ground Truth ในชุดทดสอบก่อน ตัวอย่างจะแสดงที่นี่"
+            description="ยืนยัน Ground Truth ในชุดทดสอบก่อน"
           />
         ))
       )}

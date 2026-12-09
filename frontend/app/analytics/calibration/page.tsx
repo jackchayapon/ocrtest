@@ -132,7 +132,7 @@ function Calibration() {
   const change = (key: string, value: string) => setFilters((old) => ({ ...old, [key]: value }));
   return (
     <div className="page-stack">
-      <PageHeader title="ความเชื่อมั่นเทียบความถูกต้อง" description="คะแนนความเชื่อมั่นที่ OCR ส่งมาบอกความถูกต้องได้แค่ไหน · แยกตาม Pipeline ระดับคะแนน และประเภทเอกสาร"
+      <PageHeader title="ความเชื่อมั่นเทียบความถูกต้อง" description="ความเชื่อมั่นที่ OCR รายงาน เทียบกับความถูกต้องจริง"
         actions={<Link className="button secondary" href="/matrix?mode=detailed">กลับไปหน้าเปรียบเทียบ</Link>} />
       <DebugPanel title="Calibration request" groups={timing ? [{ title: "GET /api/analytics/calibration", entries: [
         { key: "elapsed_ms", label: "เวลาตอบกลับที่ browser วัด (ms)", value: timing.ms },

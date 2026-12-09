@@ -26,6 +26,12 @@ class ProviderWrite(Provider):
         return self.model_dump(exclude={"enabled", "credential_action", "api_key", "credential_env"})
 
 
+class ProviderEnabledWrite(InputModel):
+    enabled: bool
+    # Optional optimistic-concurrency guard: the revision the client last saw.
+    revision: int | None = Field(default=None, ge=0)
+
+
 class ExternalPipelineWrite(InputModel):
     pipeline_id: str | None = Field(default=None, pattern=r"^dynamic_[a-f0-9]{32}$")
     provider_id: str | None = Field(default=None, pattern=r"^managed_[a-f0-9]{32}$")

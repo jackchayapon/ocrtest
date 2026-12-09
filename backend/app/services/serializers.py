@@ -1,4 +1,5 @@
 from datetime import timezone
+from functools import partial
 
 from app.services.correspondence_scoring import grouped_compare
 from app.services.evaluation_snapshot import (
@@ -9,6 +10,15 @@ from app.services.evaluation_snapshot import (
 )
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
+from app.services.json_response import Deferred, encoded
+
+
+def detailed_runs(runs, *, summary=False):
+    """Detailed views of ``runs`` for bounded_json_response only: each run's detail (character
+    events, spans, per-line comparisons of every Field) is built while the response is encoded,
+    one run at a time, instead of every run's detail being alive at once (V3.2). The JSON is
+    byte-for-byte what ``[run_json(run, detail=True) for run in runs]`` encodes to."""
+    return [Deferred(partial(run_json, run, True, summary=summary)) for run in runs]
 
 
 def field_json(field, detail=False, *, summary=False, alignment=None):
@@ -144,14 +154,23 @@ def run_json(record, detail=False, *, summary=False):
         # Aligned text cannot be rebuilt by a client from final_text, so it accompanies the
         # snapshot in every view; unaligned bulk views stay lean (final_text is the prediction).
         pairs = scored_pairs(snapshot, alignment)
+        comparison = (grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}
+        if detail:
+            # Only reached through detailed_runs (bounded_json_response). The character events and
+            # spans are encoded as soon as they exist, so the per-line comparisons below are built
+            # without them alive (Mismatch: 28.5 MB + 28.5 MB peak per run before V3.2).
+            for key in ("events", "spans"):
+                if key in comparison:
+                    comparison[key] = encoded(comparison[key])
         data["document_evaluation"] = {
             **snapshot,
-            **((grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}),
+            **comparison,
             "prediction": prediction, "ground_truth_raw": reference, "line_confidences": confidences}
+        del comparison
         if detail and "line_evaluations" in snapshot:
             from app.services.line_evaluation import line_evaluations
-            data["document_evaluation"]["line_evaluations"] = line_evaluations(
-                prediction, reference, detail=True)
+            data["document_evaluation"]["line_evaluations"] = encoded(line_evaluations(
+                prediction, reference, detail=True))
     metrics = {item.text_kind: metrics_json(item) for item in record.metric_records}
     return {
         **data,
@@ -184,6 +203,8 @@ def history_status(record):
 
 
 def test_case_json(record, detail=False, *, summary=False):
+    """``detail=True`` holds Deferred runs (see detailed_runs): send it with bounded_json_response."""
+    active = [run for run in record.runs if not run.archived]
     return {
         "id": record.id,
         "document_id": record.document_id,
@@ -210,13 +231,17 @@ def test_case_json(record, detail=False, *, summary=False):
         "created_at": timestamp(record.created_at),
         "updated_at": timestamp(record.updated_at),
         "categories": [category_json(category) for category in record.categories],
-        "runs": [run_json(run, detail, summary=summary) for run in record.runs if not run.archived],
+        "runs": detailed_runs(active, summary=summary) if detail else [run_json(run, summary=summary) for run in active],
     }
 
 
-def config_json(record, settings=None):
+def config_json(record, settings=None, provider_states=None):
     from app.services.dynamic_pipeline_service import model_json
+    from app.services.pipeline_availability import states_for, unavailable_reason
     external = record.execution_mode == "external_api"
+    if provider_states is None:
+        provider_states = states_for(record, settings) if external else {}
+    reason = unavailable_reason(record, provider_states)
     keys = (
         "id",
         "pipeline_id",
@@ -238,6 +263,9 @@ def config_json(record, settings=None):
         "integrated_options": None if external else record.integrated_options,
         **({"external_provider": record.integrated_options} if external else {}),
         "source": record.source,
+        # Backend-authoritative availability for NEW OCR execution (pipeline AND provider).
+        "effective_enabled": reason is None,
+        "unavailable_reason": reason,
         "det_model_id": record.det_model_id,
         "rec_model_id": record.rec_model_id,
         "det_model": model_json(record.det_model),

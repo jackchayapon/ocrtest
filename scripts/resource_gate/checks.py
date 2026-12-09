@@ -13,12 +13,21 @@ event-loop lag at most one second; baseline-to-candidate delta of the median pea
 import statistics
 
 LIMIT, TARGET, LAG_LIMIT, DELTA_LIMIT = 512_000_000, 409_600_000, 1.0, 4_096_000
-MODES = ("main", "v3", "recover", "adversarial", "mismatch")
+# V3.2 profiling points: one multi-Field job of F Fields x P Pipelines on the 2 MP image and the
+# reads of its result, nothing else. "main" stays the 80 x 3 gate workload; scale-80x3 is the
+# same job without the phases around it, so the four points are comparable with each other.
+SCALES = {"scale-1x1": (1, 1), "scale-20x1": (20, 1), "scale-40x3": (40, 3), "scale-80x3": (80, 3)}
+# V3.4 capacity points (owner target 240 Fields x 5 Pipelines). 300x5 and 480x5 exceed the
+# application limit: exploratory only, against an image built with raised constants.
+SCALES_V34 = {"scale-20x5": (20, 5), "scale-80x5": (80, 5), "scale-120x5": (120, 5), "scale-240x5": (240, 5),
+              "scale-300x5": (300, 5), "scale-480x5": (480, 5)}
+SCALES = {**SCALES, **SCALES_V34}
+MODES = ("main", "v3", "recover", "adversarial", "mismatch", *SCALES)
 # What a run of each mode can be used for. "main" is the workload both the baseline and the
 # candidate support, so only it carries a baseline comparison. The others exercise code the
 # baseline does not have (or a defect it does not have): absolute gates only.
 COMPARISON = {"main": "baseline-supported", "recover": "baseline-supported", "mismatch": "baseline-supported",
-              "v3": "candidate-only", "adversarial": "candidate-only"}
+              "v3": "candidate-only", "adversarial": "candidate-only", **dict.fromkeys(SCALES, "baseline-supported"), **dict.fromkeys(SCALES_V34, "candidate-only")}
 STATES = ("gate-equivalent", "cold", "natural")
 
 
@@ -174,7 +183,24 @@ def mismatch_failures(result):
     return reasons
 
 
+def scale_failures(mode, result):
+    """A profiling point counts only if the whole F x P job was done and stored."""
+    fields, pipelines = SCALES[mode]
+    units = fields * pipelines
+    job = result.get("scale_job")
+    reasons = job_failures(mode, job, units=units, timed_out=bool((job or {}).get("timed_out")))
+    stored = tuple((job or {}).get(key) for key in ("runs", "field_outputs", "field_success", "unique_outputs"))
+    if isinstance(job, dict) and stored != (pipelines, units, units, units):
+        reasons.append(f"{mode}: stored results are {stored[0]!r} runs / {stored[1]!r} outputs / {stored[2]!r} successes / "
+                       f"{stored[3]!r} unique, expected {pipelines} / {units} / {units} / {units}")
+    if result.get("detail_fields") != fields:
+        reasons.append(f"{mode}: the Test Case detail lists {result.get('detail_fields')!r} Fields, expected {fields}")
+    return reasons
+
+
 def workload_failures(mode, result):
+    if mode in SCALES:
+        return scale_failures(mode, result)
     if mode == "recover":
         return recovery_failures(result.get("recovery"))
     if mode == "mismatch":

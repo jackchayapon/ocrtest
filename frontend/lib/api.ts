@@ -48,12 +48,40 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     const error = await response.json().catch(() => null);
     const detail = error?.detail;
     const message = typeof detail === "string" ? detail : Array.isArray(detail)
-      ? detail.map((item: { msg?: string }) => item.msg ?? t("Invalid input")).join(". ")
+      ? validationMessage(detail)
       : `Request failed (${response.status}). Please try again.`;
     throw new APIError(userError(message, response.status),response.status,response.status===404&&detail==="Not Found",response.headers.get("Retry-After"),response.headers.get("X-OCRLab-Retry-Safe")==="pre-admission");
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+/** FastAPI/Pydantic 422 list -> one readable line naming each field and its reason. */
+export function validationMessage(detail: { loc?: (string | number)[]; msg?: string }[]): string {
+  const parts = detail.slice(0, 3).map(item => {
+    const field = (item.loc || []).filter(part => part !== "body" && typeof part === "string").join(".");
+    const reason = validationReason((item.msg || "").replace(/^Value error, /, ""));
+    return field ? `${fieldLabel(field)}: ${reason}` : reason;
+  });
+  return `ข้อมูลไม่ถูกต้อง — ${parts.join(" · ")}`;
+}
+const FIELD_LABELS: Record<string, string> = {
+  name: "ชื่อ", det_model_id: "โมเดล Text Detection", rec_model_id: "โมเดล Text Recognition",
+  det_version: "เวอร์ชัน DET", rec_version: "เวอร์ชัน REC", det_weight: "Weight DET", rec_weight: "Weight REC",
+  execution_mode: "รูปแบบการเรียก", source: "ประเภทโมเดล", provider_id: "Provider", batch_path: "Batch API Path",
+  single_path: "Single API Path", version: "Version", weight: "Weight", endpoint: "API Endpoint URL",
+};
+const fieldLabel = (field: string) => FIELD_LABELS[field] || field;
+function validationReason(reason: string): string {
+  const known: Record<string, string> = {
+    "Unsupported custom weight": "Weight นี้ใช้กับ Custom แบบเรียก API เดียวไม่ได้",
+    "Select both DET and REC versions": "เลือกเวอร์ชันทั้ง DET และ REC",
+    "Select a detection model only for DET + REC pipelines": "เลือกโมเดล Text Detection",
+    "Select a recognition model for separate DET/REC pipelines only": "เลือกโมเดล Text Recognition",
+    "Pipeline name cannot be blank": "ต้องระบุชื่อ",
+    "Field required": "ต้องระบุ",
+  };
+  return known[reason] || reason;
 }
 
 function query(filters?: QueryFilters): string {
@@ -62,6 +90,8 @@ function query(filters?: QueryFilters): string {
   return params.size ? `?${params}` : "";
 }
 
+// Client ceiling; the server limits (upload-config) can only lower it.
+export const JOB_CEILING = { fields: 240, pipelines: 5 } as const;
 export const getUploadConfig = () => request<{ max_upload_mb: number; pdf_render_dpi: number; max_image_pixels: number; max_image_dimension: number; max_pdf_pages: number; ocr_queue_capacity: number; max_job_fields: number; max_job_pipelines: number; max_job_units?: number; max_detection_regions?: number; max_ocr_text_characters?: number }>("/upload-config");
 export const saveGlobalGTBatch = (id:string,fields:GlobalField[],ground_truth_raw:string,evaluation_mode:EvaluationMode) => request<TestCase>(`/test-cases/${id}/global-ground-truth`,{method:"PUT",body:JSON.stringify({fields:fields.map(f=>({id:f.id,ground_truth_raw:f.ground_truth_raw??""})),ground_truth_raw,evaluation_mode})});
 export const getDocumentPage = (id: string, page_number?: number) => request<Document>(`/documents/${id}${page_number === undefined ? "" : `?page_number=${page_number}`}`);
@@ -69,6 +99,10 @@ export const getGatewayStatus = () => request<import("@/types").GatewayStatus>("
 export const getAutoROIs = (id: string, auto_roi_mode = "text-line", page_number: number | null = null) => request<import("@/types").AutoROIResponse>(`/documents/${id}/auto-rois`, { method: "POST", body: JSON.stringify({ auto_roi_mode, expand_text_rois: false, page_number }) });
 export const getCategories = () => request<Category[]>("/categories");
 export const getPipelines = () => request<PipelineConfig[]>("/pipelines");
+/** Only pipelines the backend accepts for NEW OCR execution (pipeline AND provider enabled). */
+export const getAvailablePipelines = () => request<PipelineConfig[]>("/pipelines?available=true");
+export const isAvailable = (p: PipelineConfig) => p.effective_enabled ?? p.enabled;
+export const setPipelineEnabled = (id: string, enabled: boolean) => request<PipelineConfig>(`/pipelines/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ enabled }) });
 export const getOCRModels = () => request<import("@/types").OCRModel[]>("/pipelines/models");
 export const saveOCRModel = (value: Omit<import("@/types").OCRModel, "id">, id?: string) => request<import("@/types").OCRModel>(id ? `/pipelines/models/${id}` : "/pipelines/models", { method: id ? "PUT" : "POST", body: JSON.stringify(value) });
 export const saveDynamicPipeline = (value: import("@/types").DynamicPipelineInput, id?: string) => request<PipelineConfig>(id ? `/pipelines/${id}/definition` : "/pipelines", { method: id ? "PUT" : "POST", body: JSON.stringify(value) });

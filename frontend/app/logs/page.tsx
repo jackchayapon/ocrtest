@@ -45,7 +45,7 @@ export default function LogsPage() {
     catch {setCopied("คัดลอกไม่ได้ กรุณาเลือกข้อความแล้วคัดลอกด้วยตนเอง");}
   }
   return <div className="page-stack">
-    <PageHeader title="บันทึกระบบ" description="ดูเหตุการณ์ระบบและข้อผิดพลาด เพื่อค้นหาสาเหตุและเปิดชุดทดสอบที่เกี่ยวข้อง"
+    <PageHeader title="บันทึกระบบ"
       actions={<button className="button secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>รีเฟรช</button>}/>
     {!enabled&&<p role="status" className="notice-banner">ไม่ได้เปิดการบันทึก System Logs ลงฐานข้อมูล</p>}
     <FilterBar count={Object.values(filters).filter(Boolean).length + Number(!!caseId)} onClear={clear}>
@@ -87,7 +87,7 @@ export default function LogsPage() {
               </tr>;
             })}</tbody>
           </table>
-        </div> : <EmptyState title={Object.values(filters).some(Boolean)||caseId ? "ไม่มีบันทึกตามตัวกรองนี้" : "ยังไม่มีบันทึกระบบ"} description="ลองล้างตัวกรองหรือขยายช่วงเวลา เหตุการณ์ระบบจะแสดงที่นี่เมื่อมีการใช้งาน"/>) }
+        </div> : <EmptyState title={Object.values(filters).some(Boolean)||caseId ? "ไม่มีบันทึกตามตัวกรองนี้" : "ยังไม่มีบันทึกระบบ"} description="ลองล้างตัวกรองหรือขยายช่วงเวลา"/>) }
     </section>
     <div className="table-footer"><span>{total ? offset+1:0}–{Math.min(offset+25,total)} / {total} รายการ</span><div>
       <button className="button secondary" disabled={!offset||loading} onClick={()=>setOffset(n=>Math.max(0,n-25))}>ก่อนหน้า</button>

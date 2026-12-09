@@ -8,6 +8,8 @@ are database traffic, independent of browser traffic.
 import asyncio
 import contextlib
 import logging
+import os
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -19,8 +21,24 @@ from sqlalchemy.orm import defer, noload
 from app.core.errors import AppError
 from app.core.native_memory import release_native_memory
 from app.db.models import OCRJob, OCRModel, PipelineConfig, PipelineRun, TestCase, now
+from app.services.pipeline_availability import require_available
 
-ACTIVE = ("queued", "running")
+# Optional queue namespace (OCR_JOB_QUEUE, lowercase letters/digits, at most 8). A
+# deployment that shares its database with another version sets it: its jobs are stored
+# as "<namespace>:queued"/"<namespace>:running", so a worker without the same namespace
+# never claims, recovers or waits for them, and this worker ignores the plain statuses.
+# Terminal statuses stay plain. The API reports the plain status. No schema change: the
+# column is a free String(20) and existing rows keep their values.
+QUEUE = os.environ.get("OCR_JOB_QUEUE", "").strip()
+if QUEUE and not re.fullmatch(r"[a-z0-9]{1,8}", QUEUE):
+    raise RuntimeError("OCR_JOB_QUEUE must be 1-8 lowercase letters or digits")
+QUEUED, RUNNING = (f"{QUEUE}:queued", f"{QUEUE}:running") if QUEUE else ("queued", "running")
+ACTIVE = (QUEUED, RUNNING)
+
+
+def public_status(status):
+    return status.split(":", 1)[-1] if status else status
+
 LEASE_SECONDS = 90
 # Total automatic executions of one job: the initial claim plus two recoveries after a lost
 # lease (owner decision D-6). Only a claim counts; heartbeats, lease renewals, checkpoints
@@ -103,6 +121,7 @@ def job_json(job):
             "safe_error_message",
         )
     } | {
+        "status": public_status(job.status),
         "job_id": job.id,
         "progress_percent": round(100 * job.completed_units / total, 1) if total else 0,
         "max_attempts": MAX_ATTEMPTS,
@@ -110,9 +129,20 @@ def job_json(job):
     }
 
 
+def any_active():
+    """Active in any namespace. Claims stay per namespace, but one active job per case and
+    the case mutation guards span every deployment sharing the database: the partial unique
+    index uq_ocr_job_active_case only covers the plain statuses."""
+    return or_(
+        OCRJob.status.in_(("queued", "running")),
+        OCRJob.status.like("%:queued"),
+        OCRJob.status.like("%:running"),
+    )
+
+
 def active_job(session, case_id):
     return session.scalar(
-        select(OCRJob).where(OCRJob.test_case_id == case_id, OCRJob.status.in_(ACTIVE))
+        select(OCRJob).where(OCRJob.test_case_id == case_id, any_active()).limit(1)
     )
 
 
@@ -122,7 +152,7 @@ def has_active_jobs(session, case_ids):
             select(OCRJob.id)
             .where(
                 OCRJob.test_case_id.in_(case_ids),
-                OCRJob.status.in_(ACTIVE),
+                any_active(),
             )
             .limit(1)
         )
@@ -156,7 +186,8 @@ def enqueue(cases, case_id, pipeline_ids, key):
         return existing
     existing = active_job(session, case_id)
     if existing:
-        if existing.pipeline_ids != pipeline_ids:
+        # A job of another deployment (namespace) is never adopted as this request's job.
+        if existing.status not in ACTIVE or existing.pipeline_ids != pipeline_ids:
             raise AppError("Another OCR job is active for this test case", 409)
         return existing
     cases.validate_workload(case, pipeline_ids)
@@ -172,8 +203,9 @@ def enqueue(cases, case_id, pipeline_ids, key):
     if any(p not in configured for p in pipeline_ids):
         raise AppError("Pipeline not found", 404)
     configs = [configured[p] for p in pipeline_ids]
-    if any(not c.enabled for c in configs):
-        raise AppError("Selected pipeline is disabled", 409)
+    # Re-validated at submission: a stale browser selection cannot start a disabled
+    # pipeline or one whose external provider is disabled.
+    require_available(session, cases.settings, configs)
     if case.workflow == "global" and (not case.layout_confirmed_at or not case.global_fields):
         raise AppError("Confirm a non-empty Global Layout before running OCR", 409)
     # Validate availability only; image decoding/inference belongs to the worker.
@@ -192,6 +224,7 @@ def enqueue(cases, case_id, pipeline_ids, key):
         test_case_id=case_id,
         pipeline_ids=pipeline_ids,
         idempotency_key=key,
+        status=QUEUED,
         config_snapshot=[snapshot(c) for c in configs],
         total_fields=len(case.global_fields) if case.workflow == "global" else 1,
         total_pipelines=len(configs),
@@ -247,7 +280,7 @@ class Checkpoint:
             update(OCRJob)
             .where(
                 OCRJob.id == self.job.id,
-                OCRJob.status == "running",
+                OCRJob.status == RUNNING,
                 OCRJob.lease_owner == self.owner,
                 OCRJob.lease_expires_at > now(),
             )
@@ -297,7 +330,7 @@ class JobWorker:
             stamp = now()
             live = session.scalar(
                 select(OCRJob)
-                .where(OCRJob.status == "running", OCRJob.lease_expires_at > stamp)
+                .where(OCRJob.status == RUNNING, OCRJob.lease_expires_at > stamp)
                 .order_by(OCRJob.lease_expires_at)
                 .limit(1)
             )
@@ -308,9 +341,9 @@ class JobWorker:
                     select(OCRJob)
                     .where(
                         or_(
-                            OCRJob.status == "queued",
+                            OCRJob.status == QUEUED,
                             and_(
-                                OCRJob.status == "running",
+                                OCRJob.status == RUNNING,
                                 OCRJob.lease_expires_at <= stamp,
                             ),
                         )
@@ -321,7 +354,7 @@ class JobWorker:
                 )
                 if job is None:
                     return None, None
-                if job.status == "running" and job.attempt_count >= MAX_ATTEMPTS:
+                if job.status == RUNNING and job.attempt_count >= MAX_ATTEMPTS:
                     # Every allowed execution lost its lease. Finalize instead of replaying a
                     # job that keeps stopping its worker; the queue then moves on in this
                     # same transaction (the row is terminal, so the next SELECT skips it).
@@ -329,7 +362,7 @@ class JobWorker:
                     session.flush()  # must not depend on the session's autoflush setting
                     continue
                 break
-            job.status, job.lease_owner = "running", self.owner
+            job.status, job.lease_owner = RUNNING, self.owner
             job.lease_expires_at = stamp + timedelta(seconds=LEASE_SECONDS)
             job.heartbeat_at = job.updated_at = stamp
             job.started_at = job.started_at or stamp
@@ -344,7 +377,7 @@ class JobWorker:
                 .where(
                     OCRJob.id == job_id,
                     OCRJob.lease_owner == self.owner,
-                    OCRJob.status == "running",
+                    OCRJob.status == RUNNING,
                     OCRJob.lease_expires_at > stamp,
                 )
                 .values(
@@ -366,6 +399,10 @@ class JobWorker:
             job = session.get(OCRJob, job_id, options=[defer(OCRJob.prefill_results)])
             checkpoint = Checkpoint(session, job, self.owner)
             cases = TestCaseService(session, self.settings, self.storage)
+            # V3.2: memory freed by earlier requests (an export, a large detail view) can still be
+            # held by the allocator. The first unit's page and line buffers would be placed beside
+            # it; G6 v3 (dev-v3-a01) showed ~12 MB returned only by the trim after the job.
+            release_native_memory()
             try:
                 try:
                     await cases.run(job.test_case_id, job.pipeline_ids, checkpoint=checkpoint)

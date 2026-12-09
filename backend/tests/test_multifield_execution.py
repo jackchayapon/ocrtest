@@ -79,18 +79,25 @@ def test_native_release_is_once_after_closed_images_and_durable_units(client, do
         return image
 
     def released():
+        if not releases:
+            # V3.2: once before the first unit, while nothing of this job is open or stored yet.
+            assert not opened
+            with worker.database.session_factory() as session:
+                assert session.scalar(select(func.count()).select_from(OCRField)) == 0
+            releases.append('start')
+            return
         assert opened
         for image in opened:
             with pytest.raises(ValueError):
                 image.getpixel((0, 0))
         with worker.database.session_factory() as session:
             assert session.scalar(select(func.count()).select_from(OCRField)) == 30
-        releases.append(True)
+        releases.append('end')
     monkeypatch.setattr(ImageService, 'open', staticmethod(tracked))
     monkeypatch.setattr(ocr_jobs, 'release_native_memory', released)
     assert worker.claim()[0] == jid
     asyncio.run(worker.execute(jid))
-    assert releases == [True]
+    assert releases == ['start', 'end']  # once per execution at each end, never per Field
     assert client.get('/api/ocr-jobs/'+jid).json()['status'] == 'completed'
 
 
