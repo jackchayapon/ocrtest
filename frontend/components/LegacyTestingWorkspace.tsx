@@ -99,7 +99,7 @@ export default function TestingWorkspace({
         setPipelines(configs);
         if (initialTestCaseId) setResultTab(configs[0]?.pipeline_id ?? "all");
         setSelectedPipelines(
-          configs.filter((p) => p.enabled).slice(0, Math.min(3,uploadConfig.max_job_pipelines??3)).map((p) => p.pipeline_id),
+          configs.filter(api.isAvailable).slice(0, Math.min(3,uploadConfig.max_job_pipelines??3)).map((p) => p.pipeline_id),
         );
         setCategories(tags);
         const params = new URLSearchParams(window.location.search);
@@ -939,11 +939,11 @@ export default function TestingWorkspace({
                 <button
                   className="button secondary"
                   title={`รองรับไม่เกิน ${maxPipelines} Pipelines ต่อครั้ง หากมีมากกว่านี้ให้ใช้รันที่เลือก`}
-                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !pipelines.some((p) => p.enabled) || pipelines.filter(p => p.enabled).length > maxPipelines}
+                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !pipelines.some(api.isAvailable) || pipelines.filter(api.isAvailable).length > maxPipelines}
                   onClick={() =>
                     run(
                       pipelines
-                        .filter((p) => p.enabled)
+                        .filter(api.isAvailable)
                         .map((p) => p.pipeline_id),
                     )
                   }

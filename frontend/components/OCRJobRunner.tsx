@@ -4,6 +4,7 @@ import Link from "next/link";
 import {LoaderCircle} from "lucide-react";
 import {useEffect,useRef,useState} from "react";
 import {APIError,createOCRJob,getCaseOCRJob,getOCRJob,getOCRJobResults,type OCRJob} from "@/lib/api";
+import progressStyles from "./EvaluationFeedback.module.css";
 import {jobElapsedSeconds} from "@/lib/job-timing";
 import {jobWasOpened,rememberJob} from "@/lib/job-navigation";
 import DebugPanel from "@/components/DebugPanel";
@@ -27,7 +28,7 @@ const STATE_LABEL:Record<JobState,(job:OCRJob)=>string>={
  unknown:()=>"ไม่ทราบสถานะ",
 };
 const tone=(state:JobState)=>state==="completed"?"border-emerald-300 bg-emerald-50":state==="partial_success"||state==="recovering"?"border-amber-300 bg-amber-50"
- :state==="failed"||state==="retry_exhausted"?"border-red-300 bg-red-50":"border-sky-200 bg-sky-50";
+ :state==="failed"||state==="retry_exhausted"?"border-red-300 bg-red-50":progressStyles.panel;
 /** Shared V-09 notice: why OCR is off, and that saved results stay. */
 export function SourceMissingNotice(){
  return <p className="notice-banner" role="note" data-testid="source-missing">ไฟล์ต้นฉบับของเอกสารนี้ไม่อยู่ใน storage แล้ว จึงรัน OCR หรือค้นหากรอบอัตโนมัติไม่ได้ · ผล OCR คะแนน และการส่งออกที่บันทึกไว้ยังใช้ได้ตามเดิม · อัปโหลดเอกสารอีกครั้งเพื่อทดสอบใหม่</p>;
@@ -117,7 +118,9 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
    setJob(next);rememberJob(caseId,next.job_id);pendingKeys.current.delete(requestKey);
    try{localStorage.removeItem(requestKey);}catch{/* Server accepted the job; storage cannot turn acceptance into failure. */}
   }
-  catch(e){setError(e instanceof Error?e.message:"ส่งงานไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ");}
+  catch(e){setError(e instanceof Error?e.message:"ส่งงานไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ");
+   // 409 = a selected pipeline became unavailable; let the selector re-read availability.
+   if(e instanceof APIError&&e.status===409)window.dispatchEvent(new Event("ocrlab:pipelines-stale"));}
   finally{pending.current=false;setSubmitting(false);}
  }
  const elapsed=jobElapsedSeconds(job,clock);
@@ -130,13 +133,13 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
   {sourceMissing&&<SourceMissingNotice/>}
   <button aria-busy={busy} className="button primary" disabled={busy||!pipelines.length||sourceMissing} onClick={()=>void start()}>{busy?<><LoaderCircle aria-hidden="true" data-testid="ocr-spinner" className="h-4 w-4 animate-spin"/>{verifying?"กำลังตรวจผลที่บันทึก...":"กำลังรัน OCR..."}</>:job&&!active(job)?"รัน OCR ใหม่ (ประมวลผลซ้ำ)":"Run OCR"}</button>
   {job&&["completed","partial_success"].includes(job.status)&&<button type="button" className="button secondary" disabled={busy} onClick={()=>{navigated.current=null;setVerification(v=>v+1);}}>ตรวจผลอีกครั้ง (ไม่รัน OCR)</button>}
-  {job&&<div role="status" className={`job-progress space-y-2 rounded-lg border p-4 ${tone(state)}`} data-testid="ocr-job-progress" data-job-state={state}>
+  {job&&<div role="status" className={`job-progress space-y-2 rounded-[20px] border p-4 sm:p-5 ${tone(state)}`} data-testid="ocr-job-progress" data-job-state={state}>
    <div className="flex flex-wrap items-center justify-between gap-2">
     <p className="font-semibold">{verifying?"กำลังเปิดผลลัพธ์ — ตรวจข้อมูลที่บันทึก":job.status==="queued"?"ส่งงานแล้ว — รอ worker รับงาน":prefill?"กำลังเตรียม Ground Truth — งานทั้งหมดยังไม่เสร็จ":job.status==="running"?ocrDone?"อ่าน OCR ครบแล้ว — กำลังเตรียมขั้นตอนถัดไป":"กำลังประมวลผล OCR":job.status==="completed"?"เสร็จสิ้น — OCR และขั้นตอนเตรียมข้อมูลจบแล้ว":job.status==="partial_success"?"งานเสร็จสิ้นบางส่วน — ตรวจรายละเอียดผลที่บันทึก":job.status==="cancelled"?"งาน OCR ถูกยกเลิก":"งาน OCR ไม่สำเร็จ — ตรวจข้อผิดพลาดก่อนลองใหม่"}</p>
     <span className="job-state-badge" data-testid="ocr-job-state">{STATE_LABEL[state](job)}</span>
    </div>
    {state==="recovering"&&<p data-testid="ocr-job-recovery">ระบบกำลังทำงานนี้ต่ออัตโนมัติ หลังการประมวลผลรอบก่อนหยุดกลางคัน (รอบที่ {job.attempt_count} จากสูงสุด {job.max_attempts??"—"} รอบ) — Field ที่บันทึกแล้วไม่ถูกอ่านซ้ำ</p>}
-   <progress aria-label="ความคืบหน้า OCR (เฉพาะการอ่าน)" max={100} value={job.progress_percent} className="w-full"/>
+   <progress aria-label="ความคืบหน้า OCR (เฉพาะการอ่าน)" max={100} value={job.progress_percent} className={progressStyles.progress}/>
    <p className="text-lg font-semibold">{ocrDone?`อ่าน OCR ครบแล้ว ${job.completed_units}/${job.total_fields*job.total_pipelines} รายการ`:`${job.progress_percent}% · ประมวลผลแล้ว: ${job.completed_units} / ${job.total_fields*job.total_pipelines} รายการ`}</p>
    {job.status==="running"&&job.current_pipeline_id&&<p>{pipelineIndex>=0?`กำลังประมวลผล Pipeline ${pipelineIndex+1}/${job.total_pipelines}`:"กำลังเตรียม Ground Truth"} — Field {job.current_field_index??0}/{job.total_fields}{pipelineIndex>=0&&` · ${names[job.current_pipeline_id]||job.current_pipeline_id}`}</p>}
    <p>สำเร็จ: {Math.max(0,job.completed_units-job.failed_units)} · ล้มเหลว: {job.failed_units} · Pipeline ครบแล้ว: {job.completed_pipelines} / {job.total_pipelines}</p>

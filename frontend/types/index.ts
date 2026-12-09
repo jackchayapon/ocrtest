@@ -58,6 +58,9 @@ export type PipelineConfig = {
   file_field_name: string | null; enabled: boolean; engine: string | null; include_roi: boolean;
   last_connection_status: string | null; created_at: string; updated_at: string;
   query_params?: Record<string, string>; api_key_configured?: boolean;
+  /** Backend-authoritative: pipeline.enabled AND (provider.enabled for external pipelines). */
+  effective_enabled?: boolean;
+  unavailable_reason?: "pipeline_disabled" | "provider_disabled" | "provider_missing" | null;
 };
 export type OCRModel = {
   id: string; name: string; kind: "det" | "rec"; source: "custom" | "official";
@@ -77,6 +80,7 @@ export type ExternalOCRProvider = {
   auth_mode: "none" | "bearer" | "x_api_key" | "custom_header"; auth_header: string;
   api_key_configured: boolean;
   managed?: boolean; enabled?: boolean; revision?: number; text_path?: string; confidence_path?: string | null;
+  timeout_seconds?: number; max_response_bytes?: number;
 };
 export type MatrixRow = {
   retired?: boolean; min_cer?: number | null; max_cer?: number | null; timed_runs: number;

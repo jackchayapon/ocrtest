@@ -115,7 +115,9 @@ for (const width of [1440, 768]) {
     await page.getByRole("button", { name: "บันทึกโมเดล", exact: true }).click();
     await expect.poll(() => models.length).toBe(3);
     const originalPath=models[0].batch_path,originalWeight=models[0].weight;
-    await page.getByText("จัดการโมเดล OCR · เพิ่ม / แก้ไข API Path", {exact:true}).click();
+    // V3.3 keeps the settings mounted after a save (no reload flash), so the registry may still be open.
+    const registry = page.locator("details").filter({ has: page.getByText("จัดการโมเดล OCR · เพิ่ม / แก้ไข API Path", {exact:true}) });
+    if (!(await registry.evaluate(node => (node as HTMLDetailsElement).open))) await page.getByText("จัดการโมเดล OCR · เพิ่ม / แก้ไข API Path", {exact:true}).click();
     await page.getByRole("button",{name:"แก้ไขโมเดล DET V6",exact:true}).click();
     await page.getByLabel("ชื่อที่แสดง",{exact:true}).fill("My detector");
     await page.getByRole("button",{name:"บันทึกโมเดล",exact:true}).click();

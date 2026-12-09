@@ -9,6 +9,8 @@ export function providerInput(provider?: ExternalOCRProvider): ManagedProviderIn
     response_adapter: provider?.response_adapter || "openthai_v1", text_path: provider?.text_path || "text",
     confidence_path: provider?.confidence_path || null, auth_mode: provider?.auth_mode || "none",
     auth_header: provider?.auth_header || "X-API-Key", enabled: provider?.enabled ?? true,
+    ...(provider?.timeout_seconds !== undefined ? {timeout_seconds: provider.timeout_seconds} : {}),
+    ...(provider?.max_response_bytes !== undefined ? {max_response_bytes: provider.max_response_bytes} : {}),
     credential_action: provider?.auth_mode !== "none" && provider?.auth_mode && !provider.api_key_configured ? "replace" : "keep"};
 }
 
