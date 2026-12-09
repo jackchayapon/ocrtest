@@ -1,6 +1,7 @@
-"""V3.2 capacity invariants: the owner-locked OCR job capacity, end to end.
+"""Capacity invariants: the owner-set OCR job capacity, end to end.
 
-80 Fields x 3 Pipelines = 240 work units must be accepted, processed and stored completely;
+V3.4 (owner decision): 240 Fields x 5 Pipelines = 1200 work units (was 80 x 3 = 240) must be
+accepted, processed and stored completely;
 anything above is rejected before any OCR call, job row or result row exists. These tests pin
 behaviour; they do not edit any limit.
 """
@@ -20,7 +21,7 @@ from tests.test_ocr_jobs import pipeline, submit
 
 
 def test_owner_locked_limits_are_unchanged():
-    assert (config.MAX_JOB_FIELDS, config.MAX_JOB_PIPELINES, config.MAX_JOB_UNITS) == (80, 3, 240)
+    assert (config.MAX_JOB_FIELDS, config.MAX_JOB_PIPELINES, config.MAX_JOB_UNITS) == (240, 5, 1200)
     assert config.MAX_JOB_UNITS == config.MAX_JOB_FIELDS * config.MAX_JOB_PIPELINES
     assert config.WORKLOAD_LIMITS == dict(max_upload_mb=10, max_image_pixels=2_000_000, max_image_dimension=8000,
                                           max_pdf_pages=20, model_gateway_max_response_mb=8, ocr_max_concurrent_tasks=1,
@@ -37,11 +38,12 @@ def test_stale_environment_cannot_expand_job_capacity_or_ceilings(monkeypatch):
     assert not hasattr(settings, "max_job_fields")
     assert {name: getattr(settings, name) for name in config.WORKLOAD_LIMITS} == config.WORKLOAD_LIMITS
     with pytest.raises(AppError) as error:
-        TestCaseService.validate_workload(SimpleNamespace(workflow="global", global_fields=[object()] * 81), ["a"])
+        TestCaseService.validate_workload(SimpleNamespace(workflow="global", global_fields=[object()] * 241), ["a"])
     assert error.value.status_code == 413
 
 
-def grid(count, width=300, height=200, columns=10):
+def grid(count, width=300, height=200, columns=None):
+    columns = columns or (10 if count <= 80 else 20)
     rows = -(-count // columns)
     w, h = width // columns, height // rows
     return [{"id": str(uuid4()), "field_index": i + 1, "source": "manual", "ground_truth_raw": None,
@@ -66,12 +68,12 @@ def counts(client, case_id):
         }
 
 
-def test_eighty_fields_three_pipelines_complete_with_exactly_240_results(client, document, gateway):
-    case, fields, saved = global_case(client, document, 80)
+def test_240_fields_five_pipelines_complete_with_exactly_1200_results(client, document, gateway):
+    case, fields, saved = global_case(client, document, 240)
     assert saved.status_code == 200, saved.text
-    pipelines = [pipeline(client) for _ in range(3)]
+    pipelines = [pipeline(client) for _ in range(5)]
     job = submit(client, case, pipelines)
-    deadline, final = time.monotonic() + 300, None
+    deadline, final = time.monotonic() + 900, None
     progress = []
     while time.monotonic() < deadline:
         final = client.get(f"/api/ocr-jobs/{job['job_id']}").json()
@@ -80,49 +82,49 @@ def test_eighty_fields_three_pipelines_complete_with_exactly_240_results(client,
             break
         time.sleep(0.2)
     assert final["status"] == "completed", final
-    assert (final["completed_units"], final["failed_units"], final["progress_percent"]) == (240, 0, 100)
+    assert (final["completed_units"], final["failed_units"], final["progress_percent"]) == (1200, 0, 100)
     assert progress == sorted(progress)  # monotonic
     results = client.get(f"/api/ocr-jobs/{job['job_id']}/results").json()["runs"]
     assert sorted(run["pipeline_id"] for run in results) == sorted(pipelines)
     expected = {f["id"] for f in fields}
     for run in results:
         ids = [f["global_field_id"] for f in run["fields"]]
-        assert len(ids) == 80 and set(ids) == expected  # every Field once, none twice, none missing
+        assert len(ids) == 240 and set(ids) == expected  # every Field once, none twice, none missing
         assert all(f["status"] == "success" for f in run["fields"])
-    assert counts(client, case["id"]) == {"jobs": 1, "runs": 3, "fields": 240}
-    assert sum(call.url.path.endswith("ocr-results") for call in gateway[1]) == 240
+    assert counts(client, case["id"]) == {"jobs": 1, "runs": 5, "fields": 1200}
+    assert sum(call.url.path.endswith("ocr-results") for call in gateway[1]) == 1200
 
 
-def test_eighty_one_fields_are_rejected_before_anything_is_stored(client, document, gateway):
-    case, _, saved = global_case(client, document, 81)
+def test_241_fields_are_rejected_before_anything_is_stored(client, document, gateway):
+    case, _, saved = global_case(client, document, 241)
     assert saved.status_code == 422  # request schema (existing contract)
     detail = client.get(f"/api/test-cases/{case['id']}").json()
     assert detail["global_fields"] == []
-    # A historical case that somehow holds 81 Fields is refused at admission, not processed.
+    # A historical case that somehow holds 241 Fields is refused at admission, not processed.
     with client.app.state.database.session_factory() as session:
         record = session.get(CaseRecord, case["id"])
-        for item in grid(81):
+        for item in grid(241):
             record.global_fields.append(GlobalField(id=item["id"], field_index=item["field_index"], roi=item["roi"], source="manual"))
         session.commit()
-    response = client.post(f"/api/test-cases/{case['id']}/jobs", json={"pipelines": [pipeline(client)], "idempotency_key": "81"})
-    assert response.status_code == 413 and "80 Fields" in response.json()["detail"]
+    response = client.post(f"/api/test-cases/{case['id']}/jobs", json={"pipelines": [pipeline(client)], "idempotency_key": "241"})
+    assert response.status_code == 413 and "240 Fields" in response.json()["detail"]
     assert counts(client, case["id"]) == {"jobs": 0, "runs": 0, "fields": 0}
     assert gateway[1] == []
 
 
-def test_four_pipelines_are_rejected_before_anything_is_stored(client, document, gateway):
+def test_six_pipelines_are_rejected_before_anything_is_stored(client, document, gateway):
     case, _, saved = global_case(client, document, 80)
     assert saved.status_code == 200
-    ids = [pipeline(client) for _ in range(4)]
-    for path, body in ((f"/api/test-cases/{case['id']}/jobs", {"pipelines": ids, "idempotency_key": "four"}),
+    ids = [pipeline(client) for _ in range(6)]
+    for path, body in ((f"/api/test-cases/{case['id']}/jobs", {"pipelines": ids, "idempotency_key": "six"}),
                        (f"/api/test-cases/{case['id']}/run", {"pipelines": ids})):
         response = client.post(path, json=body)
         assert response.status_code == 422, (path, response.text)  # request schema (existing contract)
     assert counts(client, case["id"]) == {"jobs": 0, "runs": 0, "fields": 0}
     assert gateway[1] == []
-    # The case stays usable: three pipelines are accepted afterwards.
+    # The case stays usable: five pipelines are accepted afterwards.
     assert client.post(f"/api/test-cases/{case['id']}/jobs",
-                       json={"pipelines": ids[:3], "idempotency_key": "three"}).status_code == 202
+                       json={"pipelines": ids[:5], "idempotency_key": "five"}).status_code == 202
 
 
 def test_the_synchronous_endpoint_keeps_its_smaller_budget_and_never_bypasses_the_job_queue(client, document, gateway):

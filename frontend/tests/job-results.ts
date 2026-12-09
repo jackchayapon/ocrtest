@@ -3,7 +3,7 @@ import {pipelineLabel,t} from "../lib/i18n/th";
 import type {PipelineConfig} from "../types";
 
 /** Follow the browser's accepted job; never submit a second OCR execution. */
-export async function waitForJobResults(page:Page){
+export async function waitForJobResults(page:Page,timeout=60000){
  const accepted=await page.waitForResponse(r=>r.url().endsWith("/jobs")&&r.request().method()==="POST");
  expect(accepted.status()).toBe(202);
  const job=await accepted.json();
@@ -12,7 +12,7 @@ export async function waitForJobResults(page:Page){
   const response=await page.request.get(`${base}/api/ocr-jobs/${job.job_id}`);
   expect(response.status()).toBe(200);
   return (await response.json()).status;
- },{timeout:60000,intervals:[250,500,1000]}).not.toMatch(/^(queued|running)$/);
+ },{timeout,intervals:[250,500,1000]}).not.toMatch(/^(queued|running)$/);
  const results=await page.request.get(`${base}/api/ocr-jobs/${job.job_id}/results`);
  expect(results.status()).toBe(200);
  return results;

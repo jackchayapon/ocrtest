@@ -95,11 +95,11 @@ export default function TestingWorkspace({
         ]);
         if (!active) return;
         setMaxUploadMB(uploadConfig.max_upload_mb);
-        setMaxPipelines(Math.min(3,uploadConfig.max_job_pipelines??3));
+        setMaxPipelines(Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??api.JOB_CEILING.pipelines));
         setPipelines(configs);
         if (initialTestCaseId) setResultTab(configs[0]?.pipeline_id ?? "all");
         setSelectedPipelines(
-          configs.filter(api.isAvailable).slice(0, Math.min(3,uploadConfig.max_job_pipelines??3)).map((p) => p.pipeline_id),
+          configs.filter(api.isAvailable).slice(0, Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??api.JOB_CEILING.pipelines)).map((p) => p.pipeline_id),
         );
         setCategories(tags);
         const params = new URLSearchParams(window.location.search);
