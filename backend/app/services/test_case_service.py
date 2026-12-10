@@ -209,7 +209,7 @@ class TestCaseService:
             self.validate_workload(record, pipeline_ids)
             if record.workflow == "global" and len(record.global_fields) * len(pipeline_ids) > 24:
                 # Compatibility HTTP endpoint retains its previously supported
-                # synchronous budget. Larger workloads use the 240-unit durable
+                # synchronous budget. Larger workloads use the durable
                 # executor, never the old in-memory parent/Field collector.
                 raise AppError("งาน Global ขนาดใหญ่ต้องใช้ OCR Job / Submit this workload to the durable /jobs endpoint", 409)
         if record.workflow == "global":
