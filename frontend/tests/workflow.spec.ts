@@ -93,7 +93,7 @@ for (const imageFile of [
         page.getByLabel(`เลือก ${name}`, { exact: true }),
       ).toBeVisible();
     }
-    await expect(page.locator('.pipeline-options input:checked')).toHaveCount(3);
+    await expect(page.locator('.pipeline-options input:checked')).toHaveCount(5);
     const responsePromise = runAllConfigured(page);
     const result = await (await responsePromise).json();
     expect(result.runs).toHaveLength(configs.length);
@@ -428,7 +428,7 @@ test("legacy compatibility: ROI move and resize, selectable Auto ROI, and failur
     .getByRole("button", { name: t("Run selected"), exact: true })
     .click();
   const result = await (await pending).json();
-  const enabledConfigs=(await(await request.get(`${backend}/api/pipelines`)).json()).filter((c:{enabled:boolean})=>c.enabled).slice(0,3);
+  const enabledConfigs=(await(await request.get(`${backend}/api/pipelines`)).json()).filter((c:{enabled:boolean})=>c.enabled).slice(0,5);
   expect(result.runs.map((r:PipelineRun)=>r.pipeline_id).sort()).toEqual(enabledConfigs.map((c:{pipeline_id:string})=>c.pipeline_id).sort());
   for (const run of result.runs.filter((r: PipelineRun) => r.pipeline_id !== "hutch_full")) {
     expect(run.roi).toEqual({ x1: finalROI[0], y1: finalROI[1], x2: finalROI[2], y2: finalROI[3] });

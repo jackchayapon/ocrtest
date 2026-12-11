@@ -108,7 +108,7 @@ test('global acceptance: 3 Auto + Manual, shared crops/GT, explicit calculate, H
  await expect(comparisonRow.getByTestId('global-metrics-mint').getByTestId('global-evaluation')).toBeVisible();
  await comparisonRow.getByTestId('global-result-mint').getByTestId('highlight-error').first().click();
  await expect(page.locator('[popover]:popover-open')).toContainText('อ่านผิด');await page.keyboard.press('Escape');
- expect(result.runs.map((r:PipelineRun)=>r.pipeline_id)).toEqual(ids.slice(0,3));
+ expect(result.runs.map((r:PipelineRun)=>r.pipeline_id)).toEqual(ids.slice(0,5));
  for(const id of result.runs.map((r:PipelineRun)=>r.pipeline_id))await expect(comparisonRow.getByTestId(`global-metrics-${id}`)).toContainText('CER');
  await page.reload();await expect(page.getByTestId('global-field-nav')).toHaveCount(0);
  await expect(page.getByLabel('Ground Truth Field 02')).toHaveValue('บริษัท ซีดีจี จำกัด\nABXD');

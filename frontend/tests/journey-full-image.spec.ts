@@ -366,8 +366,9 @@ test("Journeys F and E: a pipeline made, disabled and deleted in Settings keeps 
       expect(run.document_evaluation!.character_edits).toBe(edits(name));
     }
     await page.goto(`/test/${caseId}`);
-    await expect(page.getByText(made, { exact: false }).first()).toBeVisible();
-    await expect(page.getByText(missing.name, { exact: false }).first()).toBeVisible();
+    // Visible text only: the processing times also name every Pipeline, in a closed section.
+    await expect(page.getByText(made, { exact: false }).filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText(missing.name, { exact: false }).filter({ visible: true }).first()).toBeVisible();
     await expect(page.locator("body")).toContainText(percent(23));
     await page.screenshot({ path: "test-results/journey/f-retired-detail.png", fullPage: true });
     await page.goto("/history");
