@@ -241,9 +241,11 @@ export async function exportEvaluationReport(caseId: string, mode: import("@/typ
   a.href=url; a.download=`evaluation-${caseId}.zip`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),0);
 }
 
-export async function exportEvaluationExcel(caseId: string, selection: {
- mode: import("@/types").EvaluationMode; pipeline_ids: string[]; run_ids: string[]; field_ids: string[]; revision: string;
-}) {
+// A read sent as POST, so it must not invalidate the saved reads the way request() does after a mutation.
+export const getEvaluationPreview = (caseId: string, selection: import("@/types/evaluation-preview").EvaluationSelection, signal: AbortSignal) =>
+  fetchJSON<import("@/types/evaluation-preview").EvaluationPreview>(`/test-cases/${encodeURIComponent(caseId)}/evaluation-preview`, {method:"POST",body:JSON.stringify(selection),signal});
+
+export async function exportEvaluationExcel(caseId: string, selection: import("@/types/evaluation-preview").EvaluationSelection) {
  const response=await fetch(API_BASE_URL+"/api/test-cases/"+encodeURIComponent(caseId)+"/evaluation-excel",{
   method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(selection)
  });
