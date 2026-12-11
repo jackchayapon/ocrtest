@@ -129,6 +129,7 @@ export default function DocumentViewer({
   const panStartRef = useRef<{ pointer: Point; view: View } | null>(null);
   // Two-finger pinch: start distance and midpoint (stage pixels) with the view at that moment.
   const pinchRef = useRef<{ distance: number; mid: Point; view: View } | null>(null);
+  const pinchedRef = useRef(false);
   const [viewport, setViewport] = useState({ width: 600, height: 580 });
   const [viewportReady,setViewportReady]=useState(false);
   const [reviewHiddenLabels,setReviewHiddenLabels]=useState(0);
@@ -349,7 +350,9 @@ export default function DocumentViewer({
   useLayoutEffect(() => { pinchHandlers.current = {
     start: (evt) => {
       const pair = touchPair(evt);
+      if (!pair) pinchedRef.current = false; // the first finger of a new gesture
       if (!pair || !image) return;
+      pinchedRef.current = true;
       evt.preventDefault();
       // Konva must not see the second finger: on a box it would arm another drag.
       evt.stopPropagation();
@@ -370,7 +373,11 @@ export default function DocumentViewer({
       setView(constrainView({ scale, x: mid.x - anchor.x * scale, y: mid.y - anchor.y * scale }));
     },
     // Lifting a finger ends the pinch; the remaining finger does not start a pan or a drawing.
-    end: (evt) => { if (ownTouches(evt).length < 2) pinchRef.current = null; },
+    end: (evt) => {
+      if (ownTouches(evt).length < 2) pinchRef.current = null;
+      // Konva saw none of the pinch; a finger lifted over the Field it landed on would be a tap.
+      if (pinchedRef.current) evt.stopPropagation();
+    },
     // The system took the touch away (palm, gesture, call): whatever it was editing is not an
     // edit the user finished. Konva has already marked a running drag as stopped (its window
     // listener runs first) and fires dragend after this handler, so the box is flagged here and
