@@ -5,9 +5,8 @@ set -eu
 storage="${STORAGE_PATH:-/app/storage/uploads}"
 if [ "$(id -u)" = 0 ]; then
   mkdir -p "$storage"
-  if [ "$(stat -c %u "$storage")" != 10001 ]; then
-    chown -R benchmark:benchmark "$storage"
-  fi
+  # Also files an operator put back as root.
+  find "$storage" ! -user benchmark -exec chown benchmark:benchmark {} +
   exec setpriv --reuid=benchmark --regid=benchmark --init-groups --no-new-privs "$@"
 fi
 exec "$@"

@@ -40,6 +40,7 @@ the record. Its image can be shown again only if the same file is put back under
 
 ### Rolling back
 
-Removing the mount does not delete the volume, but the files are not visible until it is mounted
-again. Rolling back to an image without the entry script requires detaching the volume first, or
-setting `RAILWAY_RUN_UID=0` for that image.
+Once an image with the entry script has started on the volume, the uploads folder belongs to the
+application user and an older image runs on the same volume unchanged (verified with the image of
+`97b0e50`). Removing the mount does not delete the volume, but its files are not visible until it
+is mounted again.
