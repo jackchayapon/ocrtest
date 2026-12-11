@@ -133,3 +133,27 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+// V-11: with no provider anywhere, both places say so and point to the way to add one.
+test("no External Provider: registry and saved-provider choice show what to do", async ({page}) => {
+  const writes: string[] = [];
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== "GET") writes.push(path);
+    if (path === "/api/external-providers" || path === "/api/pipelines/external-providers" || path === "/api/pipelines/models" || path === "/api/pipelines") return route.fulfill({json: []});
+    return route.fulfill({json: {gateway: "connected", database: {status: "connected"}}});
+  });
+  await page.goto("/settings/pipelines");
+  const empty = page.getByTestId("providers-empty");
+  await expect(empty).toContainText("ยังไม่มี External Provider ที่บันทึกในระบบ");
+  await expect(empty).toContainText("โมเดลภายนอก (External OCR API)");
+  await page.getByRole("button", {name: "เพิ่ม Pipeline", exact: true}).click();
+  await page.getByLabel("Pipeline execution source").selectOption("external");
+  await page.getByLabel("การตั้งค่า External API").selectOption("existing");
+  const choice = page.getByTestId("saved-providers-empty");
+  await expect(choice).toContainText("ยังไม่มี Provider ที่บันทึกไว้ให้เลือก");
+  await expect(page.getByRole("button", {name: "บันทึก Pipeline", exact: true})).toBeDisabled();
+  await choice.getByRole("button", {name: "กรอก Endpoint และ API Key เพื่อสร้าง Provider"}).click();
+  await expect(page.getByLabel("การตั้งค่า External API")).toHaveValue("managed");
+  expect(writes).toEqual([]);
+});

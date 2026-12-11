@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { Cpu, Plus, Save, Settings2, X, Circle, PlugZap, Trash2 } from "lucide-react";
-import { deletePipeline, getOCRModels, saveOCRModel, saveDynamicPipeline, testConnection } from "@/lib/api";
+import { deletePipeline, getOCRModels, saveOCRModel, saveDynamicPipeline, updatePipeline, testConnection } from "@/lib/api";
 import {versionLabel, pipelineModelDisplay} from "@/lib/pipeline-model-label";
 import type { DynamicPipelineInput, OCRModel, PipelineConfig } from "@/types";
 import ExternalPipelineEditor from "@/components/ExternalPipelineEditor";
@@ -32,8 +32,18 @@ function initial(p: PipelineConfig | undefined, models: OCRModel[]): DynamicPipe
     rec_weight: p?.integrated_options?.rec_weight || weight(rec?.weight), enabled: p?.enabled ?? true };
 }
 
-function ModelPicker({ title, models, value, onChange }: {
-  title: string; models: OCRModel[]; value: string | null; onChange: (id: string | null) => void;
+const DEFINITION_FIELDS = ["source", "execution_mode", "det_model_id", "rec_model_id", "det_version", "rec_version", "version", "det_weight", "rec_weight"] as const;
+
+function storedShapeLabel(p: PipelineConfig) {
+  const source = p.source === "official" ? "Official" : "Custom";
+  if (p.execution_mode === "rec") return `${source} · REC only`;
+  if (p.execution_mode === "det_rec") return `${source} · DET → REC แยกขั้น`;
+  if (p.source === "official") return p.integrated_options?.paddle_model_defaults !== false ? "Official · โมเดลตามค่า env ของ Gateway" : "Official · PaddleOCR API เดียว";
+  return "Custom · Integrated OCR (เรียก API เดียว)";
+}
+
+function ModelPicker({ title, models, value, onChange, required = true }: {
+  title: string; models: OCRModel[]; value: string | null; onChange: (id: string | null) => void; required?: boolean;
 }) {
   const selected = models.find(m => m.id === value);
   const [chosenVersion, setChosenVersion] = useState(selected?.version || "");
@@ -44,12 +54,12 @@ function ModelPicker({ title, models, value, onChange }: {
     <p className="text-sm text-slate-600">{models[0]?.kind === "rec" ? "อ่านข้อความภายในกรอบที่ตรวจพบ" : "ค้นหาตำแหน่งและสร้างกรอบข้อความบนภาพ"}</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="field">Model version
-        <select className="select" required value={version} onChange={e => { setChosenVersion(e.target.value); onChange(null); }}>
+        <select className="select" required={required || !!chosenVersion} value={version} onChange={e => { setChosenVersion(e.target.value); onChange(null); }}>
           <option value="">เลือกเวอร์ชัน</option>{versions.map(v => <option key={v} value={v}>{versionLabel(v, models[0].kind, models[0].source)}</option>)}
         </select>
       </label>
       <label className="field">Weight / โมเดล
-        <select className="select" required disabled={!version} value={value || ""} onChange={e => onChange(e.target.value || null)}>
+        <select className="select" required={required || !!chosenVersion} disabled={!version} value={value || ""} onChange={e => onChange(e.target.value || null)}>
           <option value="">เลือก weight</option>{models.filter(m => m.version === version).map(m => <option key={m.id} value={m.id}>{m.name} · {m.weight}</option>)}
         </select>
       </label>
@@ -63,6 +73,14 @@ function PipelineEditor({ pipeline, models, onSaved, onCancel }: {
   pipeline?: PipelineConfig; models: OCRModel[]; onSaved: () => void; onCancel: () => void;
 }) {
   const [form, setForm] = useState(() => initial(pipeline, models));
+  // What the editor showed when it opened. The form cannot represent every stored shape (an
+  // integrated Custom call, REC only, Official on Gateway defaults), so opening it already
+  // differs from those records. Only a selection the user actually changed may rewrite the
+  // stored definition; a name or availability edit must leave the call path untouched.
+  const [opened] = useState(form);
+  const definitionChanged = !pipeline || DEFINITION_FIELDS.some(key => form[key] !== opened[key]);
+  const storedShapeDiffers = !!pipeline && (pipeline.execution_mode !== form.execution_mode
+    || (pipeline.source === "official" && pipeline.execution_mode === "integrated" && pipeline.integrated_options?.paddle_model_defaults !== false));
   const [executionSource, setExecutionSource] = useState(pipeline?.execution_mode === "external_api" ? "external" : "internal");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   function change<K extends keyof DynamicPipelineInput>(key: K, value: DynamicPipelineInput[K]) {
@@ -70,7 +88,11 @@ function PipelineEditor({ pipeline, models, onSaved, onCancel }: {
   }
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
-    try { await saveDynamicPipeline(form, pipeline?.pipeline_id); onSaved(); }
+    try {
+      if (pipeline && !definitionChanged) await updatePipeline(pipeline.pipeline_id, { name: form.name.trim(), enabled: form.enabled });
+      else await saveDynamicPipeline(form, pipeline?.pipeline_id);
+      onSaved();
+    }
     catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   }
   const available = models.filter(m => m.source === form.source);
@@ -89,7 +111,7 @@ function PipelineEditor({ pipeline, models, onSaved, onCancel }: {
     </select>
   </label>;
   if (executionSource === "external") return <div>{sourceSelector}<ExternalPipelineEditor pipeline={pipeline} onSaved={onSaved} onCancel={onCancel}/></div>;
-  return <div>{sourceSelector}<form onSubmit={submit} data-execution-mode={form.execution_mode} className="space-y-5 border-t border-slate-100 p-5 sm:p-6">
+  return <div>{sourceSelector}<form onSubmit={submit} data-execution-mode={form.execution_mode} data-stored-execution-mode={pipeline?.execution_mode ?? ""} data-definition-changed={definitionChanged} className="space-y-5 border-t border-slate-100 p-5 sm:p-6">
     <fieldset disabled={busy} className="space-y-5 min-w-0 [&_.field]:text-sm [&_.field]:text-slate-700 [&_.input]:bg-white [&_.select]:bg-white">
       <label className="flex flex-col gap-2"><span className="text-base font-semibold text-slate-900">ชื่อ Pipeline</span>
         <input className="input" required maxLength={100} placeholder="เช่น Custom V6 · Thai FT v2" value={form.name} onChange={e => change("name", e.target.value)} />
@@ -122,11 +144,12 @@ function PipelineEditor({ pipeline, models, onSaved, onCancel }: {
           /api/v1/ocr-results?engine=paddle{`&det_version=${form.det_version}&rec_version=${form.rec_version}&det_model=${encodeURIComponent(form.det_weight)}&rec_model=${encodeURIComponent(form.rec_weight)}`}
         </p>
       </div> : <div className="space-y-4">
-        <ModelPicker key={`det-${form.source}`} title="2. Text Detection" models={available.filter(m => m.kind === "det")} value={form.det_model_id} onChange={id => change("det_model_id", id)} />
-        <ModelPicker key={`rec-${form.source}`} title="3. Text Recognition" models={available.filter(m => m.kind === "rec")} value={form.rec_model_id} onChange={id => change("rec_model_id", id)} />
+        <ModelPicker key={`det-${form.source}`} title="2. Text Detection" models={available.filter(m => m.kind === "det")} value={form.det_model_id} onChange={id => change("det_model_id", id)} required={definitionChanged} />
+        <ModelPicker key={`rec-${form.source}`} title="3. Text Recognition" models={available.filter(m => m.kind === "rec")} value={form.rec_model_id} onChange={id => change("rec_model_id", id)} required={definitionChanged} />
       </div>}
       {form.execution_mode !== "integrated" && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">เปลี่ยนชื่อ Weight / โมเดลได้ใน “จัดการโมเดล OCR” ด้านล่าง → แก้ไข → ชื่อที่แสดง</p>}
-      {pipeline && pipeline.execution_mode !== form.execution_mode && <p className="text-xs text-slate-500">การบันทึกจะเปลี่ยนวิธีเรียกโมเดลตามตัวเลือกด้านบนสำหรับการรันครั้งถัดไป</p>}
+      {pipeline && storedShapeDiffers && !definitionChanged && <p data-testid="stored-definition-notice" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">Pipeline นี้บันทึกไว้แบบ <strong>{storedShapeLabel(pipeline)}</strong> · บันทึกชื่อหรือสถานะเปิดใช้งานได้โดยวิธีเรียกโมเดลไม่เปลี่ยน · หากเลือกเวอร์ชันหรือ weight ใหม่ ระบบจะบันทึกตามตัวเลือกด้านบนแทน</p>}
+      {pipeline && definitionChanged && <p data-testid="definition-change-notice" role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">การบันทึกจะเปลี่ยนวิธีเรียกโมเดลตามตัวเลือกด้านบนสำหรับการรันครั้งถัดไป{storedShapeDiffers ? ` (เดิม: ${storedShapeLabel(pipeline)})` : ""} · ผล OCR ในประวัติไม่เปลี่ยน</p>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => change("enabled", e.target.checked)} />เปิดใช้งานสำหรับทดสอบ OCR</label>
       {error && <p className="error-banner" role="alert">{error}</p>}
       <div className="flex justify-end gap-2">

@@ -1,0 +1,95 @@
+# Heavier than ordinary CI (about 40 minutes of runner time), so it runs only when the
+# backend image or the harness can have changed, or on demand. Verification only: no deploy,
+# no repository secrets, no production service; the stack is synthetic and network-internal.
+#
+# This is a hosted regression check of the candidate alone. It is NOT the local G6 verdict:
+# there is no baseline arm here (so nothing is said about the 4,096,000 B delta), the runner's
+# kernel, storage driver and page cache differ from the local engine, and each state is
+# measured a few times at most. A pass here never clears a local G6 failure
+# (scripts/resource_gate/README.md, "Hosted workflow and local gate").
+name: Resource gate
+
+on:
+  pull_request:
+    paths: ["backend/**", "scripts/resource_gate/**", "postman/staging/mock_gateway.py", ".github/workflows/resource-gate.yml"]
+  push:
+    branches: [main, "stabilize/**"]
+    paths: ["backend/**", "scripts/resource_gate/**", "postman/staging/mock_gateway.py", ".github/workflows/resource-gate.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resource-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resource-gate:
+    name: Resource gate (512 MB / 1 vCPU container, synthetic workload)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the backend image exactly as it is deployed
+        run: docker build --pull -t ocrlab-gate:candidate backend
+      # Reported, not enforced: the cold-start measurement is evidence for the owner's pending
+      # gate decision (see scripts/resource_gate/README.md), not a redefinition of the gate.
+      # It runs first on purpose. The first container started from a freshly built image is
+      # charged for the image's own pages, which is the cold state; starting the gate runs
+      # after it lets them measure the state their protocol is defined for. Each summary
+      # records which state it really measured (measured_state).
+      - name: Cold-start measurement (report only)
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label cold-1 --mode main --topup 0 --cold
+      # Each run is an independent stack (fresh containers, volumes and database) on an
+      # internal network with no published ports. --enforce fails the step when that single
+      # run breaks an absolute gate, so a median can never hide one bad run.
+      - name: Gate-equivalent workload, three independent runs
+        run: |
+          for n in 1 2 3; do
+            python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate \
+              --label "gate-$n" --mode main --topup 220000000 --enforce
+          done
+      # The run passes only when the backend really was killed and restarted and the job then
+      # finished with every checkpoint kept and every output present once and correct.
+      - name: Interrupted-job recovery
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label recover-1 --mode recover --topup 220000000 --enforce
+      # Candidate-only: the baseline does not have these endpoints, so there is no delta.
+      - name: V3 workload (Evaluation Contract v2, cohort analytics)
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label v3-1 --mode v3 --topup 220000000 --enforce
+      - name: Adversarial evaluation inputs (largest accepted, oversized refused)
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label adversarial-1 --mode adversarial --topup 220000000 --enforce
+      # Reported, not enforced: this input exceeds the peak target at baseline fd5e43c too
+      # (per-error detail of a fully wrong 50,000 character text; README, "Known to exceed the
+      # target"). The summary shows its real verdict; it is an open finding, not a pass.
+      - name: Fully mismatching long text (report only)
+        run: >-
+          python scripts/resource_gate/orchestrate.py --image ocrlab-gate:candidate
+          --label mismatch-1 --mode mismatch --topup 220000000
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "Hosted regression check of the candidate only. Not the local G6 verdict: no baseline arm, no delta."
+            echo '```'
+            python scripts/resource_gate/compare.py gate-1 gate-2 gate-3 cold-1 recover-1 v3-1 adversarial-1 mismatch-1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep run evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resource-gate
+          path: .runtime/resource-gate
+          retention-days: 14
+          if-no-files-found: ignore

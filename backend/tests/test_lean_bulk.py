@@ -19,6 +19,7 @@ from app.db.models import TestCase as Case
 from app.services.field_service import compact_comparison, compare_field
 from app.services.log_service import LogService
 from app.services.test_case_service import TestCaseService as CaseService
+from tests.migration_support import EXPECTED_HEAD
 from tests.test_global_layout import layout
 
 
@@ -367,7 +368,7 @@ def test_postgresql_clean_head_and_bulk_fk_cascades(settings):
             command.upgrade(cfg, "head")
             assert (
                 conn.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0013_external_providers"
+                == EXPECTED_HEAD
             )
             previous = conn.dialect.default_schema_name
             conn.dialect.default_schema_name = schema

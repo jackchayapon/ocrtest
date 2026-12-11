@@ -38,7 +38,7 @@ test("legacy compatibility: Benchmark appears dynamically and flows through ROI,
   await expect(page.locator("tbody tr").first()).toContainText("Benchmark");
   await page.goto("/history?pipeline=benchmark");
   await expect(page.locator(`a[href="/test/${data.test_case_id}"]`).first()).toBeVisible();
-  await page.goto("/matrix?pipeline=benchmark");
+  await page.goto("/matrix?mode=detailed&pipeline=benchmark");
   await expect(page.locator("tbody tr").filter({ hasText: "Benchmark" }).first()).toBeVisible();
   await page.goto("/settings/pipelines");
   const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Benchmark", exact: true }) });

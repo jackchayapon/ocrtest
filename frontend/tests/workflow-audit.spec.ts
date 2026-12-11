@@ -3,6 +3,7 @@ import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
 import sharp from "sharp";
 import {t} from "../lib/i18n/th";
+import {auditOutlines,captureFrame,describeFindings,differencesOutside,loadRaster} from "./outline-audit";
 
 const api=process.env.E2E_API_URL||"http://127.0.0.1:8100";
 test("80 real fields: preview/input focus, missing GT, independent labels and stable zoom",async({page,request})=>{
@@ -54,22 +55,49 @@ test("80 real fields: preview/input focus, missing GT, independent labels and st
    // exact pixel equality for the independent label/outline controls.
    return {label:await px(vx+r.x1*s,vy+r.y1*s-23,65,20),border:await px(vx+r.x1*s-2,vy+(r.y1+(r.y2-r.y1)*.75)*s,5,6)};
   };
+  // Names and outlines are independent controls. The outlines come from a cached layer whose
+  // anti-aliasing phase changes with the names, so their geometry is audited for every Field
+  // (tests/outline-audit.ts; its controls are in outline-audit-controls.spec.ts) instead of
+  // comparing the bytes of one patch. Fields 1 and 80 have Ground Truth / are selected and
+  // are drawn in another colour.
+  const boxes=fields.map(f=>f.roi),plain=fields.map((_,i)=>i!==0&&i!==79),samplePage=await loadRaster("public/sample-document.png");
+  const outlines=async(labelsVisible:boolean)=>{
+   const frame=await captureFrame(viewer),audit=auditOutlines(frame,boxes,{labelsVisible,plain,page:samplePage});
+   expect(describeFindings(audit)).toBe("");
+   if(!labelsVisible)expect(Math.min(...audit.checked)).toBeGreaterThanOrEqual(3);
+   return frame;
+  };
   const labeled=await sample();
+  const namesShown=await outlines(true);
   await viewer.getByRole("button",{name:"แสดงชื่อ Field",exact:true}).click();
   await expect(viewer).toHaveAttribute("data-show-field-labels","false");await expect(viewer).toHaveAttribute("data-show-all-fields","true");
   await expect.poll(async()=>(await sample()).label).not.toEqual(labeled.label);
+  // Every outline is still where its ROI says, and nothing but the names changed.
+  const namesHidden=await outlines(false);
+  expect(differencesOutside(namesShown,namesHidden,boxes,{labels:true}).different).toBe(0);
+  // The "hide other Global frames" toggle was removed on purpose (6b7f798). Names and outlines
+  // stay independent: showing names again restores the label pixels and never moves an outline.
+  await expect(viewer.getByRole('button',{name:'แสดงกรอบ Global ทั้งหมด',exact:true})).toHaveCount(0);
+  await viewer.getByRole("button",{name:"แสดงชื่อ Field",exact:true}).click();
+  await expect(viewer).toHaveAttribute("data-show-field-labels","true");await expect(viewer).toHaveAttribute("data-show-all-fields","true");
+  await expect.poll(async()=>(await sample()).label).toEqual(labeled.label);
+  // Same state as the first sample, so here the pixels are identical again.
   expect((await sample()).border).toEqual(labeled.border);
-  await viewer.getByRole('button',{name:'แสดงกรอบ Global ทั้งหมด',exact:true}).click();
-  await expect.poll(async()=>(await sample()).border).not.toEqual(labeled.border);
-  await viewer.getByRole('button',{name:'แสดงกรอบ Global ทั้งหมด',exact:true}).click();
-  await expect.poll(async()=>(await sample()).border).toEqual(labeled.border);
+  await viewer.getByRole("button",{name:"แสดงชื่อ Field",exact:true}).click();
+  await expect(viewer).toHaveAttribute("data-show-field-labels","false");
+  await expect.poll(async()=>(await sample()).label).not.toEqual(labeled.label);
+  expect(differencesOutside(namesHidden,await outlines(false),boxes,{labels:false}).different).toBe(0);
   await viewer.getByRole("button",{name:t("Zoom in"),exact:true}).click();
   const zoom=await viewer.getAttribute("data-view-scale");
   await page.setViewportSize({width:1180,height:850});await expect(viewer).toHaveAttribute("data-view-scale",zoom!);
   await page.reload();await expect(viewer).toHaveAttribute("data-view-scale",zoom!);
   await viewer.getByRole("button",{name:t("Fit document to view"),exact:true}).click();
   await expect(page.getByRole("button",{name:"เปิด Debug Mode",exact:true})).toHaveCount(0);
-  await expect(page.getByTestId("debug-unavailable")).toContainText("ตรวจสิทธิ์");
+  // REQ-14 (Master Prompt V3): Debug Mode is a display preference, OFF by default; with it off
+  // no diagnostics and no debug notice are drawn. Its on-state is covered by debug-mode.spec.ts.
+  await expect(page.getByRole("switch",{name:"Debug Mode"})).toHaveAttribute("aria-checked","false");
+  await expect(page.getByTestId("debug-unavailable")).toHaveCount(0);
+  await expect(page.getByTestId("debug-panel")).toHaveCount(0);
   await expect(page.getByTestId("safe-debug")).toHaveCount(0);
  }finally{expect((await request.delete(api+`/api/pipelines/${config.pipeline_id}`)).status()).toBe(204);}
 });

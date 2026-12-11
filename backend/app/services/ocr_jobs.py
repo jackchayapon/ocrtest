@@ -22,6 +22,11 @@ from app.db.models import OCRJob, OCRModel, PipelineConfig, PipelineRun, TestCas
 
 ACTIVE = ("queued", "running")
 LEASE_SECONDS = 90
+# Total automatic executions of one job: the initial claim plus two recoveries after a lost
+# lease (owner decision D-6). Only a claim counts; heartbeats, lease renewals, checkpoints
+# and polling never do. A job that exhausts them fails terminally with RETRY_EXHAUSTED.
+MAX_ATTEMPTS = 3
+RETRY_EXHAUSTED = "OCR_JOB_RETRY_EXHAUSTED"
 logger = logging.getLogger(__name__)
 
 
@@ -100,6 +105,7 @@ def job_json(job):
     } | {
         "job_id": job.id,
         "progress_percent": round(100 * job.completed_units / total, 1) if total else 0,
+        "max_attempts": MAX_ATTEMPTS,
         "run_ids": list(job.run_ids.values()),
     }
 
@@ -199,6 +205,31 @@ class LostLease(Exception):
     pass
 
 
+def exhaust(session, job, stamp):
+    """Terminal failure for a job whose every automatic execution lost its lease.
+
+    Committed field predictions and prefill checkpoints are left untouched; only the job
+    and its still-running parent runs change state. Running OCR again creates a new job.
+    """
+    for run_id in (job.run_ids or {}).values():
+        parent = session.get(PipelineRun, run_id)
+        if parent is not None and parent.status == "running":
+            parent.status = "error"
+            parent.error_code = "OCR_JOB_INCOMPLETE"
+            parent.error_message = "Job stopped before every field completed; saved predictions remain available"
+    job.status = "failed"
+    job.error_code = RETRY_EXHAUSTED
+    # Fixed text only: never persist exception text or document data.
+    job.safe_error_message = (
+        f"งาน OCR หยุดหลังเริ่มประมวลผลอัตโนมัติครบ {MAX_ATTEMPTS} ครั้ง ผลที่บันทึกแล้วยังอยู่ครบ "
+        f"กด “รัน OCR ใหม่” เพื่อเริ่มงานใหม่ / OCR job stopped after {MAX_ATTEMPTS} automatic attempts; "
+        "saved results remain available"
+    )
+    job.finished_at = job.updated_at = stamp
+    job.lease_owner = job.lease_expires_at = None
+    logger.warning("ocr_job_retry_exhausted job_id=%s attempts=%s", job.id, job.attempt_count)
+
+
 class Checkpoint:
     def __init__(self, session, job, owner):
         self.session, self.job, self.owner = session, job, owner
@@ -272,23 +303,32 @@ class JobWorker:
             )
             if live:
                 return None, 10
-            job = session.scalar(
-                select(OCRJob)
-                .where(
-                    or_(
-                        OCRJob.status == "queued",
-                        and_(
-                            OCRJob.status == "running",
-                            OCRJob.lease_expires_at <= stamp,
-                        ),
+            while True:
+                job = session.scalar(
+                    select(OCRJob)
+                    .where(
+                        or_(
+                            OCRJob.status == "queued",
+                            and_(
+                                OCRJob.status == "running",
+                                OCRJob.lease_expires_at <= stamp,
+                            ),
+                        )
                     )
+                    .order_by(OCRJob.created_at)
+                    .with_for_update(skip_locked=True)
+                    .limit(1)
                 )
-                .order_by(OCRJob.created_at)
-                .with_for_update(skip_locked=True)
-                .limit(1)
-            )
-            if job is None:
-                return None, None
+                if job is None:
+                    return None, None
+                if job.status == "running" and job.attempt_count >= MAX_ATTEMPTS:
+                    # Every allowed execution lost its lease. Finalize instead of replaying a
+                    # job that keeps stopping its worker; the queue then moves on in this
+                    # same transaction (the row is terminal, so the next SELECT skips it).
+                    exhaust(session, job, stamp)
+                    session.flush()  # must not depend on the session's autoflush setting
+                    continue
+                break
             job.status, job.lease_owner = "running", self.owner
             job.lease_expires_at = stamp + timedelta(seconds=LEASE_SECONDS)
             job.heartbeat_at = job.updated_at = stamp

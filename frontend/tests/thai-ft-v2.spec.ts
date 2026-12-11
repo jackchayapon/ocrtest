@@ -1,4 +1,4 @@
-import { openLegacyWorkspace } from "./legacy-workspace";
+import { openLegacyWorkspace, uploadedDocumentReady } from "./legacy-workspace";
 import {runAllConfigured,waitForJobResults} from "./job-results";
 import { expect, test } from "@playwright/test";
 import path from "node:path";
@@ -64,13 +64,14 @@ test("legacy compatibility: Thai FT v2 fifth pipeline supports Auto/Manual ROI, 
   await expect(page.getByText(t("CONFIRMED"), { exact: true })).toBeVisible();
   await page.goto(`/history?pipeline=thai_ft_v2`);
   await expect(page.locator(`a[href="/test/${result.test_case_id}"]`).first()).toBeVisible();
-  await page.goto("/matrix?pipeline=thai_ft_v2");
+  await page.goto("/matrix?mode=detailed&pipeline=thai_ft_v2");
   await expect(page.locator("tbody tr").filter({ hasText: "Thai FT v2" }).first()).toBeVisible();
   await page.goto(`/analytics/errors?test_case_id=${result.test_case_id}`);
   await page.getByLabel("Pipeline", { exact: true }).selectOption("thai_ft_v2");
   await expect(page.locator("tbody tr").first()).toContainText("Thai FT v2");
   await openLegacyWorkspace(page);
   await page.locator('input[type="file"]').first().setInputFiles(path.resolve("public/sample-document.png"));
+  await uploadedDocumentReady(page);
   await page.getByRole("button", { name: t("Draw test region"), exact: true }).click();
   const b = (await page.getByTestId("document-viewer").locator(".konvajs-content").boundingBox())!;
   const scale = Math.min((b.width - 64) / 1000, (b.height - 64) / 1320, 1);

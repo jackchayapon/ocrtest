@@ -13,6 +13,7 @@ for (const width of [1440, 768]) {
     let gatewayChecks = 0;
     let nextPipelineId = 0;
     let failDelete = false;
+    let availabilityUpdates = 0;
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/api/**", async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
@@ -40,6 +41,15 @@ for (const width of [1440, 768]) {
         const model=models.find(m=>path.endsWith(m.id))!;
         Object.assign(model,req.postDataJSON());
         return route.fulfill({json:model});
+      }
+      const stored = pipelines.find(p => path === `/api/pipelines/${p.pipeline_id}`);
+      if (stored && req.method() === "PUT") {
+        // Same contract as the backend availability route: name/enabled only, definition kept.
+        const body = req.postDataJSON();
+        if (Object.keys(body).some(key => !["name", "enabled"].includes(key))) return route.fulfill({ status: 422, json: { detail: "Edit model and routing options through the pipeline definition" } });
+        Object.assign(stored, body);
+        availabilityUpdates++;
+        return route.fulfill({ json: stored });
       }
       if (path === "/api/pipelines" || path.endsWith("/definition")) {
         if (req.method() !== "GET") {
@@ -85,6 +95,9 @@ for (const width of [1440, 768]) {
     await page.reload();
     await expect(page.getByRole("heading", { name: "Renamed OCR" })).toBeVisible();
     expect(pipelines[0].execution_mode).toBe("det_rec");
+    // A rename leaves the model selection alone, so it must not resend the definition.
+    expect(availabilityUpdates).toBe(1);
+    expect(pipelines[0]).toMatchObject({ name: "Renamed OCR", det_model_id: "det6", rec_model_id: "rec5" });
     await expect(page.getByText("พร้อมใช้งาน · Gateway", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "เพิ่ม Pipeline", exact: true }).click();
     await page.getByLabel("ชื่อ Pipeline", { exact: true }).fill("Separate stages");

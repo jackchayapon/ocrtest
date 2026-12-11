@@ -65,6 +65,21 @@ async function setup(page: Page, groundTruth = false) {
   return { record, state };
 }
 
+/** A visible canvas point that is not on any Global frame (nor on its name badge). */
+async function blankCanvasPoint(page: Page, rois: { x1: number; y1: number; x2: number; y2: number }[]) {
+  const viewer = page.getByTestId("document-viewer"), canvas = viewer.locator(".konvajs-content");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const [scale, viewX, viewY] = await viewer.evaluate(e => ["data-view-scale", "data-view-x", "data-view-y"].map(k => Number(e.getAttribute(k))));
+  const margin = 14 / scale, badge = 28 / scale;
+  for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8]) for (const fx of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const x = (box.width * fx - viewX) / scale, y = (box.height * fy - viewY) / scale;
+    if (rois.every(r => x < r.x1 - margin || x > r.x2 + margin || y < r.y1 - margin - badge || y > r.y2 + margin))
+      return { x: box.x + box.width * fx, y: box.y + box.height * fy };
+  }
+  throw new Error("No empty document area is visible to start a pan");
+}
+
 async function clickFrame(page: Page, x: number, y: number) {
   const canvas = page.getByTestId("document-viewer").locator(".konvajs-content");
   await canvas.scrollIntoViewIfNeeded();
@@ -113,7 +128,7 @@ test("OCR draft prefill opens editable GT, syncs multiline fields and waits for 
  await expect.poll(()=>state.evaluations).toBe(1);
 });
 
-test("layout can hide other frames and reveal the selected row in a long list",async({page})=>{
+test("layout keeps every frame visible, hides only names and reveals the selected row in a long list",async({page})=>{
  const {record}=await setup(page);
  record.global_fields=Array.from({length:25},(_,i)=>({...record.global_fields[0],id:`field-${i}`,field_index:i+1,
    roi:i===24?{x1:220,y1:180,x2:280,y2:195}:{x1:20,y1:20,x2:120,y2:70}}));
@@ -124,8 +139,16 @@ test("layout can hide other frames and reveal the selected row in a long list",a
  const controlsBounds=await page.getByTestId("controls-column").boundingBox();
  expect(Math.abs(previewBounds!.height-controlsBounds!.height)).toBeLessThan(2);
  expect(Math.abs(previewBounds!.y-controlsBounds!.y)).toBeLessThan(2);
- await viewer.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true}).click();
- await expect(viewer).toHaveAttribute("data-show-all-fields","false");
+ // The "hide other Global frames" toggle was removed on purpose (6b7f798): every frame stays
+ // visible and the one remaining toolbar toggle hides Field names only.
+ await expect(viewer.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true})).toHaveCount(0);
+ await expect(viewer).toHaveAttribute("data-show-all-fields","true");
+ const names=viewer.getByRole("button",{name:"แสดงชื่อ Field",exact:true});
+ await expect(names).toHaveAttribute("aria-pressed","true");
+ await names.click();
+ await expect(names).toHaveAttribute("aria-pressed","false");
+ await expect(viewer).toHaveAttribute("data-show-field-labels","false");
+ await expect(viewer).toHaveAttribute("data-show-all-fields","true");
  await clickFrame(page,250,187);
  const selected=page.getByTestId("global-field-nav").last();
  await expect(selected).toHaveAttribute("aria-pressed","true");
@@ -141,6 +164,7 @@ test("returning from pipelines always opens GT editor even with older evaluation
  Object.assign(record.runs[0],{document_evaluation:{cer:0,wer:0,exact_match:true}});
  await page.goto("/workflow/selection-test/pipelines");
  await expect(page.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"แสดงชื่อ Field",exact:true})).toHaveCount(0);
  await page.getByRole("link",{name:"4. Ground Truth & Evaluation"}).click();
  await expect(page.getByTestId("comparison-scroll")).toHaveCount(0);
  await expect(page.getByLabel("Ground Truth Field 01",{exact:true})).toBeVisible();
@@ -167,15 +191,18 @@ for(const gt of [false,true])test(`blank preview clears field selection without 
  await expect(viewer).toHaveAttribute("data-active-field","field-b");
 });
 
-test("GT preview highlights input, keeps hidden fields selectable and supports zoom/pan",async({page})=>{
+test("GT preview highlights input, keeps frames selectable with hidden names and supports zoom/pan",async({page})=>{
  await setup(page,true);
  const viewer=page.getByTestId("document-viewer");
  await expect(viewer.getByRole("button",{name:/วาดพื้นที่|ลบพื้นที่|กรอบข้อความ OCR/})).toHaveCount(0);
  await expect(viewer.getByRole("button",{name:"รีเซ็ตมุมมอง",exact:true})).toBeVisible();
- const toggle=viewer.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true});
+ await expect(viewer.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true})).toHaveCount(0);
+ const toggle=viewer.getByRole("button",{name:"แสดงชื่อ Field",exact:true});
  await expect(toggle).toHaveAttribute("aria-pressed","true");
  await toggle.click();
  await expect(toggle).toHaveAttribute("aria-pressed","false");
+ await expect(viewer).toHaveAttribute("data-show-field-labels","false");
+ await expect(viewer).toHaveAttribute("data-show-all-fields","true");
  const input=page.getByLabel("Ground Truth Field 02",{exact:true});
  const originalView=await viewer.evaluate(e=>[e.getAttribute("data-view-scale"),e.getAttribute("data-view-x"),e.getAttribute("data-view-y")]);
  await input.fill("Second field text");
@@ -185,7 +212,7 @@ test("GT preview highlights input, keeps hidden fields selectable and supports z
  await input.press("End");await input.pressSequentially(" more");
  await expect(viewer).toHaveAttribute("data-view-scale",zoom!);
  await viewer.getByRole("button",{name:"พอดีกับหน้าจอ",exact:true}).click();
- await clickFrame(page,60,40); // The hidden first ROI remains clickable.
+ await clickFrame(page,60,40); // A frame whose name is hidden remains clickable.
  await expect(viewer).toHaveAttribute("data-active-field","field-a");
  await expect(toggle).toHaveAttribute("aria-pressed","false");
  expect(await viewer.evaluate(e=>[e.getAttribute("data-view-scale"),e.getAttribute("data-view-x"),e.getAttribute("data-view-y")])).toEqual(originalView);
@@ -195,10 +222,13 @@ test("GT preview highlights input, keeps hidden fields selectable and supports z
  const scale=Number(await viewer.getAttribute("data-view-scale"));
  await viewer.getByRole("button",{name:"ซูมออก",exact:true}).click();
  await expect.poll(async()=>Number(await viewer.getAttribute("data-view-scale"))).toBeLessThan(scale);
- await viewer.getByRole("button",{name:"เลื่อนเอกสาร",exact:true}).click();
- const canvas=viewer.locator(".konvajs-content");await canvas.scrollIntoViewIfNeeded();const box=(await canvas.boundingBox())!;
+ // Combined navigation (ad05eb8): no separate Pan tool. Dragging an empty part of the
+ // preview pans it; the select/pan tool is the active tool.
+ await expect(viewer.getByRole("button",{name:"เลื่อนเอกสาร",exact:true})).toHaveCount(0);
+ await expect(viewer.getByRole("button",{name:"เลือกกรอบและเลื่อนเอกสาร",exact:true})).toHaveAttribute("aria-pressed","true");
+ const blank=await blankCanvasPoint(page,[{x1:20,y1:20,x2:120,y2:70},{x1:160,y1:110,x2:270,y2:170}]);
  const before=Number(await viewer.getAttribute("data-view-x"));
- await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2-70,box.y+box.height/2-40,{steps:5});await page.mouse.up();
+ await page.mouse.move(blank.x,blank.y);await page.mouse.down();await page.mouse.move(blank.x-70,blank.y-40,{steps:5});await page.mouse.up();
  await expect.poll(async()=>Number(await viewer.getAttribute("data-view-x"))).not.toBe(before);
  await expect(input).toHaveValue("Second field text more");
  const pannedView=await viewer.evaluate(e=>[e.getAttribute("data-view-scale"),e.getAttribute("data-view-x"),e.getAttribute("data-view-y")]);
@@ -224,8 +254,22 @@ test("manual drawing stays active across multiple frames until another tool is s
   await page.mouse.down();await page.mouse.move(x+90*scale,y+(top+20)*scale,{steps:5});await page.mouse.up();
   await expect(page.getByTestId("global-field-nav")).toHaveCount(3+index);
  }
- await viewer.getByRole("button",{name:"เลื่อนเอกสาร",exact:true}).click();
- await page.mouse.move(x+25*scale,y+40*scale);await page.mouse.down();await page.mouse.move(x+90*scale,y+60*scale,{steps:5});await page.mouse.up();
+ // Combined navigation (ad05eb8): choosing the select/pan tool ends drawing, so the same
+ // drag that drew a frame a moment ago must not add one.
+ await expect(viewer.getByRole("button",{name:"เลื่อนเอกสาร",exact:true})).toHaveCount(0);
+ await viewer.getByRole("button",{name:"เลือกกรอบและเลื่อนเอกสาร",exact:true}).click();
+ const fitted=await viewer.evaluate(e=>[e.getAttribute("data-view-x"),e.getAttribute("data-view-y")]);
+ await page.mouse.move(x+140*scale,y+30*scale);await page.mouse.down();await page.mouse.move(x+175*scale,y+70*scale,{steps:5});await page.mouse.up(); // empty area
+ await expect(page.getByTestId("global-field-nav")).toHaveCount(4);
+ // Current behaviour (documented for D-3, not changed here): a document that fits the
+ // preview stays centred, so that drag did not move it either.
+ expect(await viewer.evaluate(e=>[e.getAttribute("data-view-x"),e.getAttribute("data-view-y")])).toEqual(fitted);
+ // Once the document is larger than the preview, dragging an empty area pans it.
+ for(let step=0;step<3;step++)await viewer.getByRole("button",{name:"ซูมเข้า",exact:true}).click();
+ const blank=await blankCanvasPoint(page,[{x1:20,y1:20,x2:120,y2:70},{x1:160,y1:110,x2:270,y2:170},{x1:60,y1:75,x2:135,y2:150}]);
+ const zoomed=Number(await viewer.getAttribute("data-view-x"));
+ await page.mouse.move(blank.x,blank.y);await page.mouse.down();await page.mouse.move(blank.x-70,blank.y-40,{steps:5});await page.mouse.up();
+ await expect.poll(async()=>Number(await viewer.getAttribute("data-view-x"))).not.toBe(zoomed);
  await expect(page.getByTestId("global-field-nav")).toHaveCount(4);
 });
 
