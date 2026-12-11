@@ -91,7 +91,7 @@ function query(filters?: QueryFilters): string {
 }
 
 // Client ceiling; the server limits (upload-config) can only lower it.
-export const JOB_CEILING = { fields: 240, pipelines: 5 } as const;
+export const JOB_CEILING = { fields: 80, pipelines: 5 } as const;
 export const getUploadConfig = () => request<{ max_upload_mb: number; pdf_render_dpi: number; max_image_pixels: number; max_image_dimension: number; max_pdf_pages: number; ocr_queue_capacity: number; max_job_fields: number; max_job_pipelines: number; max_job_units?: number; max_detection_regions?: number; max_ocr_text_characters?: number }>("/upload-config");
 export const saveGlobalGTBatch = (id:string,fields:GlobalField[],ground_truth_raw:string,evaluation_mode:EvaluationMode) => request<TestCase>(`/test-cases/${id}/global-ground-truth`,{method:"PUT",body:JSON.stringify({fields:fields.map(f=>({id:f.id,ground_truth_raw:f.ground_truth_raw??""})),ground_truth_raw,evaluation_mode})});
 export const getDocumentPage = (id: string, page_number?: number) => request<Document>(`/documents/${id}${page_number === undefined ? "" : `?page_number=${page_number}`}`);
