@@ -1,5 +1,6 @@
 ﻿"""Error alignment is a requested read operation, never a persisted event stream."""
 from collections import defaultdict
+from itertools import chain
 
 from sqlalchemy import select
 
@@ -7,7 +8,7 @@ from app.db.models import TestCase as CaseRecord
 from app.schemas.contracts import BenchmarkFilters
 from app.services.evaluation_snapshot import run_alignment, scored_pairs
 from app.services.matrix_service import MatrixService
-from app.services.metrics_service import error_breakdown
+from app.services.metrics_service import error_events
 
 
 class ErrorRepository:
@@ -33,7 +34,7 @@ class ErrorRepository:
                 prediction = run.raw_text if filters.text_kind == 'raw' and run.raw_text is not None else run.final_text
                 texts = [(prediction, case.ground_truth_raw)]
             for prediction, truth in texts:
-                for event in error_breakdown(prediction or '', truth or '', levels=(filters.error_level,)):
+                for event in chain.from_iterable(error_events(prediction or '', truth or '', levels=(filters.error_level,))):
                     if event['error_level'] != filters.error_level or (filters.error_type and event['error_type'] != filters.error_type):
                         continue
                     key = (run.pipeline_id, event['error_type'], event['ground_truth_unit'], event['ocr_unit'])

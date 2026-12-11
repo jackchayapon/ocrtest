@@ -30,19 +30,18 @@ def response_encoder():
     return json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder)
 
 
-def encoded(value):
-    """``value`` encoded and compressed now, as a Deferred to put where ``value`` was.
+class Rows:
+    """A JSON array written item by item: each item of ``items`` is built, encoded and dropped
+    before the next one. ``items`` is iterated once per encoding and has to be re-iterable unless
+    it is part of a Deferred value, which is encoded once."""
+    __slots__ = ("items",)
 
-    For a large part of a value that is still being built (the character events of a run):
-    once encoded it is held compressed, so the rest of the value is built without it alive.
-    Only for values sent by bounded_json_response."""
-    deferred = Deferred(lambda: value)
-    _encode_deferred(deferred, response_encoder())
-    return deferred
+    def __init__(self, items):
+        self.items = items
 
 
 def _has_deferred(value):
-    if isinstance(value, Deferred):
+    if isinstance(value, (Deferred, Rows)):
         return True
     if isinstance(value, dict):
         return any(_has_deferred(item) for item in value.values())
@@ -57,6 +56,8 @@ def _pieces(value, encoder):
     are written the way json.JSONEncoder writes them with separators (",", ":")."""
     if isinstance(value, Deferred):
         yield value
+    elif isinstance(value, Rows):
+        yield from _row_pieces(value, encoder)
     elif not _has_deferred(value):
         yield from encoder.iterencode(value)
     elif isinstance(value, dict):
@@ -74,6 +75,24 @@ def _pieces(value, encoder):
                 yield ","
             yield from _pieces(item, encoder)
         yield "]"
+
+
+def _row_pieces(rows, encoder):
+    text, pending, separator = [], 0, "["
+    for item in rows.items:
+        if _has_deferred(item):
+            yield "".join(text) + separator
+            text, pending = [], 0
+            yield from _pieces(item, encoder)
+        else:
+            piece = separator + encoder.encode(item)
+            text.append(piece)
+            pending += len(piece)
+            if pending >= CHUNK:
+                yield "".join(text)
+                text, pending = [], 0
+        separator = ","
+    yield "".join(text) + ("[]" if separator == "[" else "]")
 
 
 def _encode_deferred(deferred, encoder):

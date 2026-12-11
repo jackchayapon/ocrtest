@@ -101,6 +101,57 @@ def test_deferred_values_encode_to_exactly_the_bytes_of_the_built_values(sizes):
     assert all(d.build is None for d in deferred["runs"])  # the builders (and what they hold) are released
 
 
+@pytest.mark.parametrize("sizes", [[], [0], [3, 0, 1], [40000], [1, 70000]])
+def test_rows_are_written_one_at_a_time_as_the_bytes_of_the_list(sizes):
+    from fastapi.encoders import jsonable_encoder
+    alive, peak = 0, 0
+
+    class Item(dict):
+        def __init__(self, **value):
+            nonlocal alive, peak
+            super().__init__(**value)
+            alive += 1
+            peak = max(peak, alive)
+
+        def __del__(self):
+            nonlocal alive
+            alive -= 1
+
+    def rows(size):
+        return (Item(i=i, text="ก่\n" * (i % 7), none=None) for i in range(size))
+
+    def item(size):  # a row that holds rows itself, as a per-line comparison does
+        return {"k": "ข", "spans": json_response.Rows(rows(size)), "after": [1]}
+    value = {"first": 1, "rows": json_response.Rows(item(size) for size in sizes)}
+    eager = {"first": 1, "rows": [{"k": "ข", "spans": [dict(i) for i in rows(size)], "after": [1]} for size in sizes]}
+    peak = 0
+    response = json_response.bounded_json_response({"run": json_response.Deferred(lambda: value)})
+    assert body_of(response) == JSONResponse(jsonable_encoder({"run": eager})).body
+    assert peak <= 2  # the row being encoded and the one being built
+
+
+def test_detail_of_a_run_with_100000_errors_holds_no_event_list():
+    """The resource gate's worst document: every Ground Truth character is an error."""
+    import tracemalloc
+    from types import SimpleNamespace
+
+    from app.services.field_service import compare_field
+    truth = "".join(chr(0x20000 + i) for i in range(42_000)) * 2 + "ก" * 16_000
+    encoder, size = json_response.response_encoder(), 0
+    tracemalloc.start()
+    try:
+        view = compare_field("SYNTHETIC 123", truth, json_response.Rows)
+        tracemalloc.reset_peak()
+        for piece in json_response._pieces({"evaluation": view}, encoder):
+            size += len(piece)
+        held, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert view["character_edits"] == 100_000 and size > 19_000_000
+    # Before: 100,000 event and 100,000 span dictionaries, about 70 MB.
+    assert peak < 12_000_000, SimpleNamespace(held=held, peak=peak)
+
+
 def test_deferred_values_nested_inside_a_deferred_value_and_at_the_top():
     inner = {"a": [json_response.Deferred(lambda: {"x": "ก" * 70000}), 2], "b": json_response.Deferred(lambda: None)}
     value = json_response.Deferred(lambda: inner)
@@ -138,8 +189,7 @@ def eager_case_body(client, case_id, monkeypatch):
     """Bytes of the V3.1 construction of a detailed test case: nothing deferred or pre-encoded."""
     from app.repositories.benchmark_repository import BenchmarkRepository
     from app.services import serializers
-    with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
-        patch.setattr(serializers, "encoded", lambda value: value)
+    with client.app.state.database.session_factory() as session:
         record = BenchmarkRepository(session).test_case(case_id)
         runs = [serializers.run_json(r, detail=True) for r in record.runs if not r.archived]
         return JSONResponse(json_response.jsonable_encoder({**serializers.test_case_json(record), "runs": runs})).body, runs
@@ -232,7 +282,6 @@ def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, documen
     """Every route that sends detailed runs sends the bytes the V3.1 eager construction encodes to,
     with per-field and whole-document character detail present."""
     from app.repositories.benchmark_repository import BenchmarkRepository
-    from app.services import serializers
     from app.services.serializers import run_json, test_case_json
     from tests.test_global_layout import layout
     from tests.test_ocr_jobs import pipeline, submit, wait_job
@@ -249,8 +298,7 @@ def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, documen
 
     def expected(shape):
         # The V3.1 construction: every value built eagerly, nothing encoded ahead of time.
-        with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
-            patch.setattr(serializers, "encoded", lambda value: value)
+        with client.app.state.database.session_factory() as session:
             record = BenchmarkRepository(session).test_case(case["id"])
             runs = [run_json(r, detail=True) for r in record.runs if not r.archived]
             assert len(runs) == 2 and all(r["fields"][0]["evaluation"]["events"] is not None for r in runs)

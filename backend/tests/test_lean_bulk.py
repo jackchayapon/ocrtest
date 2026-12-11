@@ -275,7 +275,7 @@ def test_list_consumers_never_hydrate_alignment(client, document, monkeypatch):
         raise AssertionError("Alignment must be explicitly requested")
 
     monkeypatch.setattr("app.services.serializers.compare_field", forbidden)
-    monkeypatch.setattr("app.repositories.error_repository.error_breakdown", forbidden)
+    monkeypatch.setattr("app.repositories.error_repository.error_events", forbidden)
     for path in [
         "/api/history",
         "/api/test-cases",

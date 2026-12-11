@@ -10,26 +10,28 @@ from app.services.evaluation_snapshot import (
 )
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
-from app.services.json_response import Deferred, encoded
+from app.services.json_response import Deferred, Rows
 
 
 def detailed_runs(runs, *, summary=False):
-    """Detailed views of ``runs`` for bounded_json_response only: each run's detail (character
-    events, spans, per-line comparisons of every Field) is built while the response is encoded,
-    one run at a time, instead of every run's detail being alive at once (V3.2). The JSON is
+    """Detailed views of ``runs`` for bounded_json_response only: each run's detail is built while
+    the response is encoded, one run at a time, and its long lists (character events, spans,
+    per-line comparisons of every Field) one item at a time (``Rows``): a run with 100,000 errors
+    never holds 100,000 event dictionaries. The JSON is
     byte-for-byte what ``[run_json(run, detail=True) for run in runs]`` encodes to."""
-    return [Deferred(partial(run_json, run, True, summary=summary)) for run in runs]
+    return [Deferred(partial(run_json, run, True, summary=summary, rows=Rows)) for run in runs]
 
 
-def field_json(field, detail=False, *, summary=False, alignment=None):
-    """``alignment`` is the run's confirmed full-image correspondence, when one applies."""
+def field_json(field, detail=False, *, summary=False, alignment=None, rows=list):
+    """``alignment`` is the run's confirmed full-image correspondence, when one applies. ``rows``
+    makes the long lists of a detailed evaluation (``field_service.comparison_view``)."""
     evaluation = field.evaluation
     if detail and evaluation:
         prediction = field_prediction(evaluation, alignment, field.ocr_text or "")
         pairs = scored_pairs(evaluation, alignment)
         # A grouped (v2) evaluation is detailed group by group; its stored totals are the score.
-        evaluation = {**evaluation, **(grouped_compare(pairs) if pairs else
-                                       compare_field(prediction, field.ground_truth_raw or ""))}
+        evaluation = {**evaluation, **(grouped_compare(pairs, rows) if pairs else
+                                       compare_field(prediction, field.ground_truth_raw or "", rows))}
         if evaluation.get("alignment_applied"):
             evaluation["prediction"] = prediction
     return {"id": field.id, "pipeline_run_id": field.pipeline_run_id,
@@ -92,7 +94,7 @@ def metrics_json(record):
     return {"cer": record.cer, "wer": record.wer, "exact_match": record.exact_match}
 
 
-def run_json(record, detail=False, *, summary=False):
+def run_json(record, detail=False, *, summary=False, rows=list):
     fields = (
         "id",
         "pipeline_id",
@@ -154,23 +156,16 @@ def run_json(record, detail=False, *, summary=False):
         # Aligned text cannot be rebuilt by a client from final_text, so it accompanies the
         # snapshot in every view; unaligned bulk views stay lean (final_text is the prediction).
         pairs = scored_pairs(snapshot, alignment)
-        comparison = (grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}
-        if detail:
-            # Only reached through detailed_runs (bounded_json_response). The character events and
-            # spans are encoded as soon as they exist, so the per-line comparisons below are built
-            # without them alive (Mismatch: 28.5 MB + 28.5 MB peak per run before V3.2).
-            for key in ("events", "spans"):
-                if key in comparison:
-                    comparison[key] = encoded(comparison[key])
+        comparison = {} if not detail else (
+            grouped_compare(pairs, rows) if pairs else compare_field(prediction, reference, rows))
         data["document_evaluation"] = {
             **snapshot,
             **comparison,
             "prediction": prediction, "ground_truth_raw": reference, "line_confidences": confidences}
-        del comparison
         if detail and "line_evaluations" in snapshot:
             from app.services.line_evaluation import line_evaluations
-            data["document_evaluation"]["line_evaluations"] = encoded(line_evaluations(
-                prediction, reference, detail=True))
+            data["document_evaluation"]["line_evaluations"] = line_evaluations(
+                prediction, reference, detail=True, rows=rows)
     metrics = {item.text_kind: metrics_json(item) for item in record.metric_records}
     return {
         **data,
@@ -184,7 +179,7 @@ def run_json(record, detail=False, *, summary=False):
         "created_at": timestamp(record.created_at),
         "metrics": metrics.get("final"),
         "raw_metrics": metrics.get("raw"),
-        "fields": [field_json(field, detail, summary=summary, alignment=alignment) for field in record.fields],
+        "fields": [field_json(field, detail, summary=summary, alignment=alignment, rows=rows) for field in record.fields],
         "field_summary": field_summary(record.fields),
     }
 

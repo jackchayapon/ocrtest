@@ -1,10 +1,12 @@
+from itertools import chain
+
 from app.core.errors import AppError
 from app.db.models import OCRField, now
 from app.repositories.field_repository import FieldRepository
 from app.services.metrics_service import (
     calculate_metrics,
     character_text,
-    error_breakdown,
+    error_events,
     levenshtein,
     normalize_text,
     tokenize_words,
@@ -19,47 +21,71 @@ def compact_comparison(prediction, ground_truth):
                 gt_characters=len(reference), gt_words=len(tokenize_words(ground_truth)))
 
 
-def comparison_view(events, predicted, reference, metrics):
-    """Detailed comparison from an ordered edit script between ``reference`` and ``predicted``."""
-    # Reconstruct matches/gaps from the existing ordered alignment, not another diff algorithm.
-    spans, ref_cursor, pred_cursor = [], 0, 0
-    for event in (e for e in events if e["error_level"] == "char"):
-        kind = event["error_type"]
-        position = event["ocr_position"]
-        if position is None:
-            position = pred_cursor + event["ground_truth_position"] - ref_cursor
-        gap = position - pred_cursor
-        if gap:
-            spans.append(dict(kind="equal", text=predicted[pred_cursor:position]))
-        pred_cursor, ref_cursor = position, ref_cursor + gap
-        spans.append(
-            dict(kind=kind, text=event["ocr_unit"] or "", missing=event["ground_truth_unit"])
-        )
-        if kind != "deletion":
-            pred_cursor += 1
-        if kind != "insertion":
-            ref_cursor += 1
-    if pred_cursor < len(predicted):
-        spans.append(dict(kind="equal", text=predicted[pred_cursor:]))
+class ComparisonSpans:
+    """Matches and errors of ``predicted`` in reading order, from ordered character events."""
+    __slots__ = ("events", "predicted")
+
+    def __init__(self, events, predicted):
+        self.events, self.predicted = events, predicted
+
+    def __iter__(self):
+        # Reconstruct matches/gaps from the existing ordered alignment, not another diff algorithm.
+        predicted, ref_cursor, pred_cursor = self.predicted, 0, 0
+        for event in self.events:
+            if event["error_level"] != "char":
+                continue
+            kind = event["error_type"]
+            position = event["ocr_position"]
+            if position is None:
+                position = pred_cursor + event["ground_truth_position"] - ref_cursor
+            gap = position - pred_cursor
+            if gap:
+                yield dict(kind="equal", text=predicted[pred_cursor:position])
+            pred_cursor, ref_cursor = position, ref_cursor + gap
+            yield dict(kind=kind, text=event["ocr_unit"] or "", missing=event["ground_truth_unit"])
+            if kind != "deletion":
+                pred_cursor += 1
+            if kind != "insertion":
+                ref_cursor += 1
+        if pred_cursor < len(predicted):
+            yield dict(kind="equal", text=predicted[pred_cursor:])
+
+
+class Chained:
+    """The items of several iterables in order, as often as it is iterated."""
+    __slots__ = ("parts",)
+
+    def __init__(self, parts):
+        self.parts = parts
+
+    def __iter__(self):
+        return chain.from_iterable(self.parts)
+
+
+def comparison_view(events, predicted, reference, metrics, rows=list):
+    """Detailed comparison from an ordered edit script between ``reference`` and ``predicted``.
+
+    ``rows`` makes the two long lists: ``list`` holds them, ``json_response.Rows`` leaves them to
+    be written item by item while the response is encoded."""
     return dict(
         **metrics,
         normalized_ocr=predicted,
         normalized_ground_truth=reference,
-        events=events,
-        spans=spans,
+        events=rows(events),
+        spans=rows(ComparisonSpans(events, predicted)),
     )
 
 
-def compare_field(prediction, ground_truth):
+def compare_field(prediction, ground_truth, rows=list):
     predicted, reference = character_text(prediction), character_text(ground_truth)
-    events = error_breakdown(prediction, ground_truth)
-    return comparison_view(events, predicted, reference, dict(
+    characters, words = error_events(prediction, ground_truth)
+    return comparison_view(Chained([characters, words]), predicted, reference, dict(
         **calculate_metrics(prediction, ground_truth),
-        character_edits=sum(e["error_level"] == "char" for e in events),
-        word_edits=sum(e["error_level"] == "word" for e in events),
+        character_edits=len(characters),
+        word_edits=len(words),
         gt_characters=len(reference),
         gt_words=len(tokenize_words(ground_truth)),
-    ))
+    ), rows)
 
 
 def field_summary(fields):

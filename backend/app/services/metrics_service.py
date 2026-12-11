@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from array import array
 from collections.abc import Sequence
 
 from pythainlp.tokenize import word_tokenize
@@ -172,11 +173,9 @@ def _distance_row_reference(reference: Sequence, prediction: Sequence) -> list[i
     return previous
 
 
-def align_errors(
-    reference: Sequence, prediction: Sequence, ref_offset=0, pred_offset=0
-) -> list[dict]:
-    """Optimal Hirschberg alignment, linear DP space. Positions are zero-based
-    normalized code-point/token offsets; missing units have null positions.
+def _edit_script(reference: Sequence, prediction: Sequence, ref_offset, pred_offset, script):
+    """Append an optimal Hirschberg alignment (linear DP space) to ``script``: two integers per
+    error, the positions in the reference and in the prediction, -1 where a unit is missing.
     Ties use the leftmost split, then diagonal, deletion, insertion.
     """
     prefix = 0
@@ -193,19 +192,14 @@ def align_errors(
     if suffix:
         reference, prediction = reference[:-suffix], prediction[:-suffix]
 
-    def event(kind, i, j):
-        return dict(
-            error_type=kind,
-            ground_truth_unit=reference[i] if i is not None else None,
-            ocr_unit=prediction[j] if j is not None else None,
-            ground_truth_position=ref_offset + i if i is not None else None,
-            ocr_position=pred_offset + j if j is not None else None,
-        )
-
     if not reference:
-        return [event("insertion", None, j) for j in range(len(prediction))]
+        for j in range(len(prediction)):
+            script.extend((-1, pred_offset + j))
+        return
     if not prediction:
-        return [event("deletion", i, None) for i in range(len(reference))]
+        for i in range(len(reference)):
+            script.extend((ref_offset + i, -1))
+        return
     if min(len(reference), len(prediction)) == 1:
         rows = [list(range(len(prediction) + 1))]
         for i, left in enumerate(reference, 1):
@@ -221,41 +215,75 @@ def align_errors(
                 and rows[i][j] == rows[i - 1][j - 1] + (reference[i - 1] != prediction[j - 1])
             ):
                 if reference[i - 1] != prediction[j - 1]:
-                    result.append(event("substitution", i - 1, j - 1))
+                    result.append((ref_offset + i - 1, pred_offset + j - 1))
                 i, j = i - 1, j - 1
             elif i and rows[i][j] == rows[i - 1][j] + 1:
-                result.append(event("deletion", i - 1, None))
+                result.append((ref_offset + i - 1, -1))
                 i -= 1
             else:
-                result.append(event("insertion", None, j - 1))
+                result.append((-1, pred_offset + j - 1))
                 j -= 1
-        return result[::-1]
+        for positions in reversed(result):
+            script.extend(positions)
+        return
     middle = len(reference) // 2
     left = _distance_row(reference[:middle], prediction)
     right = _distance_row(reference[middle:][::-1], prediction[::-1])
     split = min((left[j] + right[len(prediction) - j], j) for j in range(len(prediction) + 1))[1]
     del left, right
-    return align_errors(
-        reference[:middle], prediction[:split], ref_offset, pred_offset
-    ) + align_errors(
-        reference[middle:], prediction[split:], ref_offset + middle, pred_offset + split
-    )
+    _edit_script(reference[:middle], prediction[:split], ref_offset, pred_offset, script)
+    _edit_script(reference[middle:], prediction[split:], ref_offset + middle, pred_offset + split, script)
 
 
-def error_breakdown(prediction: str, ground_truth: str, levels=("char", "word")) -> list[dict]:
-    """Aligned error events per level. `levels` only skips work: the events of a level are the
-    same whether or not the other level is computed."""
+class ErrorEvents:
+    """The error events of one alignment, in order. It holds two integers per event; the event
+    dictionaries (roughly 400 bytes each) exist one at a time, while something iterates."""
+    __slots__ = ("reference", "prediction", "ref_offset", "pred_offset", "level", "script")
+
+    def __init__(self, reference: Sequence, prediction: Sequence, ref_offset=0, pred_offset=0, level=None):
+        self.reference, self.prediction, self.level = reference, prediction, level
+        self.ref_offset, self.pred_offset, self.script = ref_offset, pred_offset, array("q")
+        _edit_script(reference, prediction, 0, 0, self.script)
+
+    def __len__(self):
+        return len(self.script) // 2
+
+    def __iter__(self):
+        level = {"error_level": self.level} if self.level else {}
+        positions = iter(self.script)
+        for i, j in zip(positions, positions):
+            yield dict(
+                **level,
+                error_type="insertion" if i < 0 else "deletion" if j < 0 else "substitution",
+                ground_truth_unit=self.reference[i] if i >= 0 else None,
+                ocr_unit=self.prediction[j] if j >= 0 else None,
+                ground_truth_position=self.ref_offset + i if i >= 0 else None,
+                ocr_position=self.pred_offset + j if j >= 0 else None,
+            )
+
+
+def align_errors(
+    reference: Sequence, prediction: Sequence, ref_offset=0, pred_offset=0
+) -> list[dict]:
+    """Optimal alignment. Positions are zero-based normalized code-point/token offsets; missing
+    units have null positions."""
+    return list(ErrorEvents(reference, prediction, ref_offset, pred_offset))
+
+
+def error_events(prediction: str, ground_truth: str, levels=("char", "word")) -> list[ErrorEvents]:
+    """Aligned error events per level, character level first."""
     reference, predicted = normalize_text(ground_truth), normalize_text(prediction)
     units = {
         "char": lambda: (character_text(reference), character_text(predicted)),
         "word": lambda: (tokenize_words(reference), tokenize_words(predicted)),
     }
-    return [
-        dict(error_level=level, **event)
-        for level in ("char", "word")
-        if level in levels
-        for event in align_errors(*units[level]())
-    ]
+    return [ErrorEvents(*units[level](), level=level) for level in ("char", "word") if level in levels]
+
+
+def error_breakdown(prediction: str, ground_truth: str, levels=("char", "word")) -> list[dict]:
+    """Aligned error events per level. `levels` only skips work: the events of a level are the
+    same whether or not the other level is computed."""
+    return [event for events in error_events(prediction, ground_truth, levels) for event in events]
 
 
 def whitespace_tokenizer(text: str) -> list[str]:

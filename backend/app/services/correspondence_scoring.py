@@ -21,8 +21,8 @@ offsets in those joined texts, so every reader of an (events, text) pair keeps w
 Scoring a pair is unchanged: normalization, CER/WER and the alignment are the v1 functions.
 """
 from app.core.errors import AppError
-from app.services.field_service import compact_comparison, comparison_view
-from app.services.metrics_service import align_errors, character_text, tokenize_words
+from app.services.field_service import Chained, compact_comparison, comparison_view
+from app.services.metrics_service import ErrorEvents, character_text, tokenize_words
 
 # v2 scoring revision. Absent on a stored v2 evaluation = revision 1 (one edit distance over the
 # joined document text, written by candidates up to c86cb8e): superseded, never reinterpreted.
@@ -69,31 +69,29 @@ def joined_texts(pairs):
 
 
 def grouped_events(pairs, levels=("char", "word")):
-    """Error events of every group. Character positions are offsets in ``joined_texts``; word
-    positions count the tokens of the preceding groups."""
+    """Error events of every group, built as they are iterated. Character positions are offsets in
+    ``joined_texts``; word positions count the tokens of the preceding groups."""
     events = []
     if "char" in levels:
         ref_offset = pred_offset = 0
         for prediction, reference in pairs:
             reference, prediction = character_text(reference), character_text(prediction)
-            events += [dict(error_level="char", **event)
-                       for event in align_errors(reference, prediction, ref_offset, pred_offset)]
+            events.append(ErrorEvents(reference, prediction, ref_offset, pred_offset, "char"))
             ref_offset += len(reference) + len(SEPARATOR)
             pred_offset += len(prediction) + len(SEPARATOR)
     if "word" in levels:
         ref_offset = pred_offset = 0
         for prediction, reference in pairs:
             reference, prediction = tokenize_words(reference), tokenize_words(prediction)
-            events += [dict(error_level="word", **event)
-                       for event in align_errors(reference, prediction, ref_offset, pred_offset)]
+            events.append(ErrorEvents(reference, prediction, ref_offset, pred_offset, "word"))
             ref_offset += len(reference)
             pred_offset += len(prediction)
-    return events
+    return Chained(events)
 
 
-def grouped_compare(pairs):
+def grouped_compare(pairs, rows=list):
     """The detailed comparison of ``field_service.compare_field`` for a grouped evaluation."""
     reference, predicted = joined_texts(pairs)
     metrics = grouped_compact(pairs)
     metrics.pop("groups")
-    return comparison_view(grouped_events(pairs), predicted, reference, metrics)
+    return comparison_view(grouped_events(pairs), predicted, reference, metrics, rows)
