@@ -229,3 +229,11 @@ def evaluation_excel(case_id: UUID, data: ExcelEvaluationSelection, session: Ses
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="OCRLab_Evaluation.xlsx"',
                  "Cache-Control": "private, no-store"})
+
+
+@router.post("/{case_id}/evaluation-preview")
+def evaluation_preview(case_id: UUID, data: ExcelEvaluationSelection, session: SessionDep):
+    """What evaluation-excel would write for the same selection. Reads only; POST for the selection body."""
+    response = bounded_json_response(ExcelEvaluationService(session).preview(str(case_id), data))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

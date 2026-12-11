@@ -9,23 +9,27 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from app.core.errors import AppError
+from app.services import evaluation_sheet
 from app.services.evaluation_insights_service import EvaluationInsightsService
-from app.services.thai_error_explanations import STATE_LABELS
 
 
 class ExcelEvaluationService:
     def __init__(self, session):
         self.insights = EvaluationInsightsService(session)
 
+    def report(self, case_id, selection):
+        return self.insights.report(case_id, export=True, selection=selection, details=False)
+
     def export(self, case_id, selection):
-        report = self.insights.report(case_id, export=True, selection=selection)
-        if any(
-            s["state"] in {"outdated", "no_confirmed_gt", "alignment_unavailable"}
-            for run in report["pipelines"]
-            for s in run["scopes"]
-        ):
-            raise AppError("ข้อความจริงหรือผลประเมินยังไม่พร้อม กรุณายืนยันและโหลดผลใหม่ก่อนส่งออก Excel", 409)
+        report = self.report(case_id, selection)
+        if not evaluation_sheet.exportable(report):
+            raise AppError(evaluation_sheet.NOT_EXPORTABLE, 409)
         return self.workbook(report)
+
+    def preview(self, case_id, selection):
+        """The content of export() for the screen. Unlike the file it also opens while some
+        results are outdated or unconfirmed: those rows carry their state and no score."""
+        return evaluation_sheet.preview(self.report(case_id, selection), selection.revision)
 
     @staticmethod
     def workbook(report):
@@ -72,140 +76,33 @@ class ExcelEvaluationService:
             index = row([title], header=True)
             sheet.merge_cells(start_row=index, start_column=1, end_row=index, end_column=14)
 
-        section("OCRLab — ผลการประเมิน OCR")
-        row(["ชื่อเอกสาร", report["filename"]])
-        row(["Test Case ID", report["test_case_id"]])
-        row(["หมายเลขหน้า", report["page_number"] or 1])
-        row(
-            [
-                "โหมดการประเมิน",
-                "ราย Field" if report["evaluation_mode"] == "per_field" else "ทั้งเอกสาร",
-            ]
-        )
+        section(evaluation_sheet.SHEET_TITLE)
+        for pair in evaluation_sheet.metadata_before_date(report):
+            row(pair)
         date_row = row(
             ["วันที่ส่งออก", datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)]
         )
         sheet.cell(date_row, 2).number_format = "dd/mm/yyyy hh:mm"
-        row(["จำนวน Pipeline", len(report["pipelines"])])
-        row(["กติกาการประเมิน", report["rules_version"]])
-        row(["หมายเหตุ", "CER = ข้อผิดพลาดระดับอักขระ; WER = ข้อผิดพลาดระดับคำ; นับเฉพาะส่วนที่ประเมินสำเร็จ"])
-        section("ข้อความจริงและผล OCR ตาม Field / เอกสาร")
-        detail_header = row(
-            [
-                "Field",
-                "ข้อความจริง (Ground Truth)",
-                "Pipeline",
-                "ข้อความที่ OCR อ่านได้",
-                "อ่านผิด",
-                "อ่านเกิน",
-                "อ่านขาดหาย",
-                "รายละเอียดข้อผิดพลาด",
-                "CER (%)",
-                "WER (%)",
-                "Exact Match",
-                "Confidence",
-                "สถานะ",
-                "ผล OCR ID",
-            ],
-            header=True,
-        )
+        for pair in evaluation_sheet.metadata_after_date(report):
+            row(pair)
+
+        def table(columns, rows):
+            header = row([label for label, _ in columns], header=True)
+            percents = [n for n, (_, kind) in enumerate(columns, 1) if kind == "percent"]
+            for values in rows:
+                index = row(values)
+                for column in percents:
+                    sheet.cell(index, column).number_format = "0.00%"
+            return header
+
+        section(evaluation_sheet.DETAIL_TITLE)
         # Scroll the entire worksheet together, without fixed rows/columns.
         sheet.freeze_panes = None
-        keys = []
-        for run in report["pipelines"]:
-            for scope in run["scopes"]:
-                key = scope["global_field_id"] or scope["field_id"] or "document"
-                if key not in keys:
-                    keys.append(key)
-        for key in keys:
-            for run in report["pipelines"]:
-                scope = next(
-                    (
-                        s
-                        for s in run["scopes"]
-                        if (s["global_field_id"] or s["field_id"] or "document") == key
-                    ),
-                    None,
-                )
-                if scope is None:
-                    continue
-                ready = scope["state"] == "ready"
-                counts, metrics = scope["statistics"] or {}, scope["metrics"] or {}
-                explanation = (
-                    "\n".join(scope.get("explanations", []))
-                    if ready
-                    else STATE_LABELS.get(scope["state"], "ยังไม่ประเมิน")
-                )
-                index = row(
-                    [
-                        f"Field {scope['field_index']}" if scope["field_index"] else "ทั้งเอกสาร",
-                        scope.get("confirmed_ground_truth"),
-                        run["pipeline_name"],
-                        scope.get("ocr_text"),
-                        counts.get("substitution") if ready else None,
-                        counts.get("insertion") if ready else None,
-                        counts.get("deletion") if ready else None,
-                        explanation,
-                        metrics.get("cer"),
-                        metrics.get("wer"),
-                        metrics.get("exact_match"),
-                        scope.get("confidence", run["confidence"]),
-                        STATE_LABELS.get(scope["state"], scope["state"]),
-                        run["run_id"],
-                    ]
-                )
-                for column in (9, 10, 12):
-                    sheet.cell(index, column).number_format = "0.00%"
+        detail_header = table(evaluation_sheet.DETAIL_COLUMNS, evaluation_sheet.detail_rows(report))
         sheet.auto_filter.ref = f"A{detail_header}:N{sheet.max_row}"
         row([])
-        section("สรุปผลการประเมิน OCR")
-        row(
-            [
-                "Pipeline",
-                "CER (%)",
-                "WER (%)",
-                "อ่านผิด",
-                "อ่านเกิน",
-                "อ่านขาดหาย",
-                "ข้อผิดพลาดรวม",
-                "สถานะการประเมิน",
-                "Field สำเร็จ",
-                "Field ทั้งหมด",
-                "Exact Match",
-                "Confidence",
-                "สถานะ Pipeline",
-            ],
-            header=True,
-        )
-        for run in report["pipelines"]:
-            evaluated = run["evaluated_scopes"] > 0
-            totals, metrics = run["statistics"], run["metrics"]
-            state = (
-                "ครบ"
-                if run["evaluation_status"] == "complete"
-                else "บางส่วน (Partial)"
-                if evaluated
-                else "ยังไม่ประเมิน"
-            )
-            index = row(
-                [
-                    run["pipeline_name"],
-                    metrics["cer"],
-                    metrics["wer"],
-                    totals["substitution"] if evaluated else None,
-                    totals["insertion"] if evaluated else None,
-                    totals["deletion"] if evaluated else None,
-                    totals["character_edits"] if evaluated else None,
-                    state,
-                    run["evaluated_scopes"],
-                    run["total_scopes"],
-                    metrics["exact_match"],
-                    run["confidence"],
-                    run["status"],
-                ]
-            )
-            for column in (2, 3, 12):
-                sheet.cell(index, column).number_format = "0.00%"
+        section(evaluation_sheet.SUMMARY_TITLE)
+        table(evaluation_sheet.SUMMARY_COLUMNS, evaluation_sheet.summary_rows(report))
         output = io.BytesIO()
         workbook.save(output)
         if output.tell() > 16 * 1024 * 1024:

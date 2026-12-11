@@ -39,7 +39,8 @@ class WorkloadGuard:
         document_work = path.startswith("/api/documents") and (method != "GET" or path.endswith("/crop"))
         heavy = (submission or document_work or path == "/api/dataset/export"
                  or (path == "/api/test-cases" and method == "POST")
-                 or path.endswith(("/run", "/evaluation-report", "/evaluation-excel")))
+                 or path.endswith(("/run", "/evaluation-report", "/evaluation-excel",
+                                  "/evaluation-preview")))
         if not heavy:
             return await self.app(scope, bounded_receive, send)
         lock = self.submission_lock if submission else self.lock

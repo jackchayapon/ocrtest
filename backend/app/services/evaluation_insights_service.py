@@ -165,7 +165,10 @@ class EvaluationInsightsService:
         character=None,
         export=False,
         selection=None,
+        details=True,
     ):
+        """``details=False`` skips the per-character excerpts, which only the error summary and the
+        ZIP show; counts, scores and explanations are the same either way."""
         case, runs, globals_, predictions = self.repository.read(
             case_id, pipeline_id, field_id, selection=selection
         )
@@ -252,9 +255,10 @@ class EvaluationInsightsService:
                         character,
                         export,
                         legacy=case["workflow"] != "global",
+                        details=details,
                     )
                 )
-                if case["workflow"] == "global":
+                if case["workflow"] == "global" and details:
                     source_fields = [{**f, "ocr_text": (f["evaluation"] or {}).get("prediction", f["ocr_text"])} for f in fields]
                     reference = (snapshot or {}).get("ground_truth_raw", case["ground_truth_raw"])
                     source_globals = [{**g, "ground_truth_raw": reference} for g in globals_] if snapshot and snapshot.get("alignment_applied") else globals_
@@ -279,6 +283,7 @@ class EvaluationInsightsService:
                         g["roi"] if g else case["roi"] or page_roi,
                         character,
                         export,
+                        details=details,
                     )
                     scope["confidence"] = f["confidence"]
                     scopes.append(scope)
@@ -361,6 +366,7 @@ class EvaluationInsightsService:
         character,
         export,
         legacy=False,
+        details=True,
     ):
         scope = dict(
             field_id=field_id,
@@ -396,6 +402,10 @@ class EvaluationInsightsService:
         }
         scope["statistics"] = {k: v for k, v in stats.items() if k != "events"}
         scope["explanations"] = explain_events(stats["events"])
+        if export:
+            scope.update(ocr_text=prediction, confirmed_ground_truth=gt)
+        if not details:
+            return scope
         reference, predicted = normalize_text(gt or ""), normalize_text(prediction)
         filtered = [
             e
@@ -416,8 +426,6 @@ class EvaluationInsightsService:
                 )
             )
         scope["details_truncated"] = len(filtered) > limit
-        if export:
-            scope.update(ocr_text=prediction, confirmed_ground_truth=gt)
         return scope
 
     def export(self, case_id, mode=None):
