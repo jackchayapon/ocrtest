@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import BulkConfirm from "@/components/BulkConfirm";
+import DatasetThumbnail from "@/components/DatasetThumbnail";
 import {useManagedSelection} from "@/lib/bulk-selection";
 import * as api from "@/lib/api";
 import type { DocumentType } from "@/types";
@@ -91,7 +91,7 @@ export default function DatasetPage() {
     <div className="page-stack">
       <PageHeader
         title="Dataset Builder"
-        description="เตรียมข้อมูลสำหรับ train จากภาพต้นฉบับและ Ground Truth ที่ยืนยันแล้ว · เรียงล่าสุดก่อน"
+        description="ภาพต้นฉบับ + Ground Truth ที่ยืนยันแล้ว สำหรับ train"
         actions={
           <button
             className="button primary"
@@ -187,17 +187,13 @@ export default function DatasetPage() {
                         />
                       </td>
                       <td>
-                        {sample.source_available === false ? <span className="text-red-700">ไฟล์ต้นฉบับไม่อยู่ใน storage · ต้องคืนไฟล์หรืออัปโหลดใหม่</span> : <Image
-                          src={api.cropUrl(
+                        {sample.source_available === false ? <span className="text-red-700">ไฟล์ต้นฉบับไม่อยู่ใน storage · ต้องคืนไฟล์หรืออัปโหลดใหม่</span> : <DatasetThumbnail
+                          url={api.cropUrl(
                             sample.document_id,
                             sample.roi,
                             sample.page_number,
                           )}
                           alt={`ROI ${sample.filename}${sample.field_index ? ` · Field ${String(sample.field_index).padStart(2,"0")}` : ""}`}
-                          width={120}
-                          height={70}
-                          unoptimized
-                          style={{ objectFit: "contain", maxHeight: 70 }}
                         />}
                       </td>
                       <td>
@@ -248,7 +244,7 @@ export default function DatasetPage() {
         ) : error ? null : (
           <EmptyState
             title="ยังไม่มีตัวอย่างที่พร้อมส่งออก"
-            description="บันทึก ROI และยืนยัน Ground Truth ในชุดทดสอบก่อน ตัวอย่างจะแสดงที่นี่"
+            description="ยืนยัน Ground Truth ในชุดทดสอบก่อน"
           />
         ))
       )}

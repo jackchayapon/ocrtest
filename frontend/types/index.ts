@@ -2,7 +2,11 @@ export type EvaluationMode = "whole_document" | "per_field";
 export type PipelineId = string;
 export type ROI = { x1: number; y1: number; x2: number; y2: number };
 export type ROISource = "auto" | "manual" | "none";
-export type FieldComparison = Metrics & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number; normalized_ocr: string; normalized_ground_truth: string; spans: { kind: "equal" | "substitution" | "insertion" | "deletion"; text: string; missing?: string | null }[] };
+/** Evaluation Contract v2 markers of a stored score. `contract_revision` 2 = the score is the sum over the confirmed
+ *  correspondence groups and `sequence_metrics` is the separate text-sequence comparison (stored OCR order against the
+ *  document GT, no correspondence). A v2 score without `contract_revision` was stored by scoring revision 1. */
+export type ContractMarkers = { contract_version?: number; contract_revision?: number; scoring?: "correspondence_groups"; sequence_metrics?: Metrics & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number } };
+export type FieldComparison = Metrics & ContractMarkers & { character_edits: number; word_edits: number; gt_characters: number; gt_words: number; normalized_ocr: string; normalized_ground_truth: string; spans: { kind: "equal" | "substitution" | "insertion" | "deletion"; text: string; missing?: string | null }[] };
 export type GlobalField = {id: string; field_index: number; roi: ROI; source: "auto" | "manual"; ground_truth_raw: string | null; ground_truth_normalized?: string | null; confirmed_at: string | null};
 export type OCRField = { global_field_id?: string | null; status?: "success" | "error"; diagnostics?: Record<string, unknown> | null; id: string; pipeline_run_id: string; field_index: number; geometry: Partial<OCRBox>; ocr_text: string; confidence: number | null; ground_truth_raw: string | null; ground_truth_normalized: string | null; confirmed_at: string | null; evaluation: FieldComparison | null };
 export type FieldSummary = { confirmed_fields: number; total_fields: number; cer: number | null; wer: number | null; exact_match: boolean | null };
@@ -30,10 +34,10 @@ export type PipelineRun = {
   input_byte_size?: number | null; input_format?: string | null; crop_stage?: string | null;
   model_info?: { detector?: string | null; recognizer?: string | null; service?: string | null; gateway_model?: string | null };
 };
-export type TestCase = { has_ground_truth?: boolean; history_status?: string;
+export type TestCase = { source_available?: boolean; has_ground_truth?: boolean; history_status?: string;
   full_image_alignment?: Record<string,import('./spatial-comparison').SavedAlignment> | null;
   evaluation_mode?: EvaluationMode; document_gt_confirmed_at?: string | null;
-  gt_prefill?: {status:"pending"|"ready"|"partial"|"unavailable"|"skipped";field_ids?:string[]} | null;
+  gt_prefill?: {status:"pending"|"ready"|"partial"|"unavailable"|"skipped";field_ids?:string[];det_endpoint?:string;rec_endpoint?:string} | null;
   workflow?: "legacy" | "global"; global_fields?: GlobalField[]; layout_confirmed_at?: string | null; layout_locked_at?: string | null;
   id: string; document_id: string; document: Document; roi: ROI | null;
   roi_source?: ROISource;
@@ -54,6 +58,9 @@ export type PipelineConfig = {
   file_field_name: string | null; enabled: boolean; engine: string | null; include_roi: boolean;
   last_connection_status: string | null; created_at: string; updated_at: string;
   query_params?: Record<string, string>; api_key_configured?: boolean;
+  /** Backend-authoritative: pipeline.enabled AND (provider.enabled for external pipelines). */
+  effective_enabled?: boolean;
+  unavailable_reason?: "pipeline_disabled" | "provider_disabled" | "provider_missing" | null;
 };
 export type OCRModel = {
   id: string; name: string; kind: "det" | "rec"; source: "custom" | "official";
@@ -73,6 +80,7 @@ export type ExternalOCRProvider = {
   auth_mode: "none" | "bearer" | "x_api_key" | "custom_header"; auth_header: string;
   api_key_configured: boolean;
   managed?: boolean; enabled?: boolean; revision?: number; text_path?: string; confidence_path?: string | null;
+  timeout_seconds?: number; max_response_bytes?: number;
 };
 export type MatrixRow = {
   retired?: boolean; min_cer?: number | null; max_cer?: number | null; timed_runs: number;
@@ -82,12 +90,13 @@ export type MatrixRow = {
   avg_gateway_time_ms?: number | null;
 };
 export type CategoryAnalytics = { code: string; display_name: string; test_cases: number; pipelines: MatrixRow[] };
-export type QueryFilters = { document_type_id?: string; category?: string; pipeline?: string; date_from?: string; date_to?: string; document?: string; limit?: number; offset?: number };
+export type QueryFilters = { document_type_id?: string; category?: string; pipeline?: string; date_from?: string; date_to?: string; document?: string; limit?: number; offset?: number; contract_version?: 1 | 2 };
 export type AnalyticsPipeline = { pipeline_id: string; pipeline_name: string; retired: boolean };
 export type AnalyticsSummary = {
   test_cases: number; history_cases: number; latest_results: number; evaluated_results: number;
   evaluated_cases: number; evaluated_pipelines: number; coverage: number | null;
   minimum_samples: number; fastest_progress: number; fastest: MatrixRow | null; lowest_cer_ties: number;
+  contract_version?: 1 | 2; other_contract_results?: number; superseded_results?: number;
   lowest_cer: null | {cer: number; pipeline_id: string; pipeline_name: string; retired: boolean;
     run_id: string; test_case_id: string; filename: string; page_number: number | null;
     evaluated_at: string; date_source: "evaluation" | "metric" | "run"; evaluation_mode: string; href: string};

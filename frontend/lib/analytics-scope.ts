@@ -69,13 +69,26 @@ export function useComparisonDisplay() {
       window.dispatchEvent(new Event("analytics-scope"));
     }
   }, [search]);
+  // Summary is the default. A link that names a Detailed tab (`view=`) keeps opening Detailed.
+  const mode: "summary" | "detailed" = params.get("mode") === "detailed" || params.has("view") ? "detailed" : "summary";
   return {
+    mode,
     view: params.get("view") === "by-type" ? "by-type" : "overall",
     includeArchived: params.get("include_archived") === "1",
-    update: (key: "view" | "include_archived", value: string) => {
+    // Evaluation Contract cohort shown (v1 default). Results of the other contract are never
+    // averaged in; the page says how many were left out.
+    contract: (params.get("contract") === "2" ? 2 : 1) as 1 | 2,
+    update: (key: "view" | "include_archived" | "contract", value: string) => {
       const next = new URLSearchParams(window.location.search);
       if (value) next.set(key, value); else next.delete(key);
       window.history.replaceState(null, "", `${window.location.pathname}?${next}`);
+      window.dispatchEvent(new Event("analytics-scope"));
+    },
+    setMode: (value: "summary" | "detailed") => {
+      const next = new URLSearchParams(window.location.search);
+      if (value === "detailed") next.set("mode", "detailed");
+      else { next.delete("mode"); next.delete("view"); }
+      window.history.replaceState(null, "", `${window.location.pathname}${next.size ? `?${next}` : ""}`);
       window.dispatchEvent(new Event("analytics-scope"));
     },
   };

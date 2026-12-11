@@ -7,6 +7,8 @@ export type ManagedProviderInput = {
   response_adapter: "openthai_v1" | "text_json"; text_path: string; confidence_path: string | null;
   auth_mode: "none" | "bearer" | "x_api_key" | "custom_header";
   auth_header: string; enabled: boolean;
+  /** Preserved on edit; omitting them would silently reset a saved provider to the defaults. */
+  timeout_seconds?: number; max_response_bytes?: number;
   credential_action: "keep" | "replace" | "remove"; api_key?: string;
 };
 
@@ -27,6 +29,8 @@ export async function providerRequest<T>(path: string, data?: unknown, method?: 
 export const managedProviders = () => providerRequest<ExternalOCRProvider[]>("/external-providers");
 export const saveManagedProvider = (data: ManagedProviderInput, id?: string) =>
   providerRequest<ExternalOCRProvider>(`/external-providers${id ? `/${encodeURIComponent(id)}` : ""}`, data, id ? "PUT" : "POST");
+export const setProviderEnabled = (id: string, enabled: boolean, revision?: number) =>
+  providerRequest<ExternalOCRProvider>(`/external-providers/${encodeURIComponent(id)}/enabled`, {enabled, revision}, "PUT");
 export const saveManagedPipeline = (data: {
   pipeline_id?: string; provider_id?: string; pipeline_name: string; pipeline_enabled: boolean; provider: ManagedProviderInput;
 }) => providerRequest<PipelineConfig>("/external-pipelines", data);

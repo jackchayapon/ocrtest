@@ -4,7 +4,7 @@ import type { Category, CategoryAnalytics, Document, EvaluationMode, GlobalField
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
-export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
+export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean;contract_version?:1|2;links?:import('@/types/spatial-comparison').SpatialLink[];extra_box_ids?:string[]})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
 export const getAlignmentReview=(id:string)=>request<import('@/types/spatial-comparison').AlignmentReview>(`/test-cases/${id}/alignment-review`);
 export const clearFullImageAlignment=(id:string,runId:string)=>request<TestCase>(`/test-cases/${id}/full-image-alignment/${runId}`,{method:'DELETE'});
 export const getFullImageReferences=(id:string)=>request<{references:import('@/types/spatial-comparison').SpatialReference[];geometry_available:boolean}>(`/test-cases/${id}/full-image-alignment`);
@@ -48,12 +48,40 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     const error = await response.json().catch(() => null);
     const detail = error?.detail;
     const message = typeof detail === "string" ? detail : Array.isArray(detail)
-      ? detail.map((item: { msg?: string }) => item.msg ?? t("Invalid input")).join(". ")
+      ? validationMessage(detail)
       : `Request failed (${response.status}). Please try again.`;
     throw new APIError(userError(message, response.status),response.status,response.status===404&&detail==="Not Found",response.headers.get("Retry-After"),response.headers.get("X-OCRLab-Retry-Safe")==="pre-admission");
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+/** FastAPI/Pydantic 422 list -> one readable line naming each field and its reason. */
+export function validationMessage(detail: { loc?: (string | number)[]; msg?: string }[]): string {
+  const parts = detail.slice(0, 3).map(item => {
+    const field = (item.loc || []).filter(part => part !== "body" && typeof part === "string").join(".");
+    const reason = validationReason((item.msg || "").replace(/^Value error, /, ""));
+    return field ? `${fieldLabel(field)}: ${reason}` : reason;
+  });
+  return `ข้อมูลไม่ถูกต้อง — ${parts.join(" · ")}`;
+}
+const FIELD_LABELS: Record<string, string> = {
+  name: "ชื่อ", det_model_id: "โมเดล Text Detection", rec_model_id: "โมเดล Text Recognition",
+  det_version: "เวอร์ชัน DET", rec_version: "เวอร์ชัน REC", det_weight: "Weight DET", rec_weight: "Weight REC",
+  execution_mode: "รูปแบบการเรียก", source: "ประเภทโมเดล", provider_id: "Provider", batch_path: "Batch API Path",
+  single_path: "Single API Path", version: "Version", weight: "Weight", endpoint: "API Endpoint URL",
+};
+const fieldLabel = (field: string) => FIELD_LABELS[field] || field;
+function validationReason(reason: string): string {
+  const known: Record<string, string> = {
+    "Unsupported custom weight": "Weight นี้ใช้กับ Custom แบบเรียก API เดียวไม่ได้",
+    "Select both DET and REC versions": "เลือกเวอร์ชันทั้ง DET และ REC",
+    "Select a detection model only for DET + REC pipelines": "เลือกโมเดล Text Detection",
+    "Select a recognition model for separate DET/REC pipelines only": "เลือกโมเดล Text Recognition",
+    "Pipeline name cannot be blank": "ต้องระบุชื่อ",
+    "Field required": "ต้องระบุ",
+  };
+  return known[reason] || reason;
 }
 
 function query(filters?: QueryFilters): string {
@@ -63,7 +91,7 @@ function query(filters?: QueryFilters): string {
 }
 
 // Client ceiling; the server limits (upload-config) can only lower it.
-export const JOB_CEILING = { fields: 80, pipelines: 5 } as const;
+export const JOB_CEILING = { fields: 240, pipelines: 5 } as const;
 export const getUploadConfig = () => request<{ max_upload_mb: number; pdf_render_dpi: number; max_image_pixels: number; max_image_dimension: number; max_pdf_pages: number; ocr_queue_capacity: number; max_job_fields: number; max_job_pipelines: number; max_job_units?: number; max_detection_regions?: number; max_ocr_text_characters?: number }>("/upload-config");
 export const saveGlobalGTBatch = (id:string,fields:GlobalField[],ground_truth_raw:string,evaluation_mode:EvaluationMode) => request<TestCase>(`/test-cases/${id}/global-ground-truth`,{method:"PUT",body:JSON.stringify({fields:fields.map(f=>({id:f.id,ground_truth_raw:f.ground_truth_raw??""})),ground_truth_raw,evaluation_mode})});
 export const getDocumentPage = (id: string, page_number?: number) => request<Document>(`/documents/${id}${page_number === undefined ? "" : `?page_number=${page_number}`}`);
@@ -71,6 +99,10 @@ export const getGatewayStatus = () => request<import("@/types").GatewayStatus>("
 export const getAutoROIs = (id: string, auto_roi_mode = "text-line", page_number: number | null = null) => request<import("@/types").AutoROIResponse>(`/documents/${id}/auto-rois`, { method: "POST", body: JSON.stringify({ auto_roi_mode, expand_text_rois: false, page_number }) });
 export const getCategories = () => request<Category[]>("/categories");
 export const getPipelines = () => request<PipelineConfig[]>("/pipelines");
+/** Only pipelines the backend accepts for NEW OCR execution (pipeline AND provider enabled). */
+export const getAvailablePipelines = () => request<PipelineConfig[]>("/pipelines?available=true");
+export const isAvailable = (p: PipelineConfig) => p.effective_enabled ?? p.enabled;
+export const setPipelineEnabled = (id: string, enabled: boolean) => request<PipelineConfig>(`/pipelines/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ enabled }) });
 export const getOCRModels = () => request<import("@/types").OCRModel[]>("/pipelines/models");
 export const saveOCRModel = (value: Omit<import("@/types").OCRModel, "id">, id?: string) => request<import("@/types").OCRModel>(id ? `/pipelines/models/${id}` : "/pipelines/models", { method: id ? "PUT" : "POST", body: JSON.stringify(value) });
 export const saveDynamicPipeline = (value: import("@/types").DynamicPipelineInput, id?: string) => request<PipelineConfig>(id ? `/pipelines/${id}/definition` : "/pipelines", { method: id ? "PUT" : "POST", body: JSON.stringify(value) });
@@ -79,6 +111,7 @@ export const testConnection = (id: string) => request<{ status: string; message:
 export const uploadDocument = (file: File, documentTypeId?: string,signal?:AbortSignal) => { const form = new FormData(); form.set("file", file); if(documentTypeId)form.set("document_type_id",documentTypeId); return request<Document>("/documents", { method: "POST", body: form,signal }); };
 export const createTestCase = (input: TestCaseInput) => request<TestCase>("/test-cases", { method: "POST", body: JSON.stringify(input) });
 export const getTestCase = (id: string) => request<TestCase>(`/test-cases/${id}`);
+export const compareSpatialV2 = (id:string, data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];links:import('@/types/spatial-comparison').SpatialLink[]|null;extra_box_ids:string[];confirmed_gt:boolean}) => request<import('@/types/spatial-comparison').SpatialResultV2>(`/test-cases/${id}/spatial-comparison`,{method:'POST',body:JSON.stringify({...data,contract_version:2})});
 export const compareSpatial = (id:string, data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean}) => request<import('@/types/spatial-comparison').SpatialResult>(`/test-cases/${id}/spatial-comparison`,{method:'POST',body:JSON.stringify(data)});
 export const deleteTestCase = (id: string) => request<void>(`/test-cases/${id}`, { method: "DELETE" });
 
@@ -122,7 +155,7 @@ export type OCRJob = {
  job_id: string; test_case_id: string; status: "queued"|"running"|"completed"|"partial_success"|"failed"|"cancelled";
  pipeline_ids: string[]; total_fields: number; total_pipelines: number; completed_units: number; failed_units: number;
  completed_pipelines: number; progress_percent: number; current_pipeline_id: string|null; current_field_index: number|null;
- started_at: string|null; finished_at?: string|null; created_at: string; updated_at: string; safe_error_message: string|null; run_ids: string[];
+ started_at: string|null; finished_at?: string|null; created_at: string; updated_at: string; safe_error_message: string|null; run_ids: string[]; attempt_count?: number; max_attempts?: number; error_code?: string|null;
 };
 export const createOCRJob = (id: string, pipelines: string[], idempotency_key: string) => request<OCRJob>(`/test-cases/${id}/jobs`, {method:"POST",body:JSON.stringify({pipelines,idempotency_key})});
 export const getOCRJob = (id: string, signal?: AbortSignal) => request<OCRJob>(`/ocr-jobs/${id}`, {signal});
@@ -139,7 +172,30 @@ export const getAnalyticsPipelines = (signal?: AbortSignal) => request<import("@
 export const getAnalysisGroups = (dimension: "document-types" | "categories", filters?: QueryFilters) => request<import("@/types").AnalyticsGroup[]>(`/analytics/${dimension}${query(filters)}`);
 export const getCategoryAnalytics = (filters?: QueryFilters) => request<CategoryAnalytics[]>(`/analytics/categories${query(filters)}`);
 export type ErrorGroup = { pipeline_id: string; error_type: string; ground_truth_unit: string | null; ocr_unit: string | null; count: number; test_case_count: number; cases: { id: string; document_id: string; filename: string; page_number: number | null; categories: string[] }[] };
-export const getErrorAnalysis = (params: URLSearchParams) => request<{ total: number; items: ErrorGroup[] }>(`/analytics/errors?${params}`);
+// One Evaluation Contract cohort per answer; the server reports how many results it left out.
+export type ErrorAnalysis = { total: number; items: ErrorGroup[]; contract_version?: number; other_contract_results?: number; superseded_results?: number };
+export const getErrorAnalysis = (params: URLSearchParams) => request<ErrorAnalysis>(`/analytics/errors?${params}`);
+// REQ-12 confidence vs correctness (read-only). One population = pipeline × level × document type.
+export type CalibrationBin = { lower: number; upper: number; count: number; mean_confidence: number | null; accuracy: number | null };
+export type CalibrationPolicy = { target_risk: number; selection_count: number; evaluation_count: number; threshold: number | null; evaluation_coverage: number | null; evaluation_risk: number | null; evaluation_accepted: number | null; reason?: string };
+export type CalibrationPopulation = {
+  pipeline_id: string; pipeline_name: string; level: "field" | "result"; confidence_kind: string; document_type_id: string | null;
+  // What one sample is. One population never holds two units (a cropped Field and a whole page are different things to score).
+  unit?: "field" | "full_image_field" | "document" | "roi"; unit_label?: string;
+  samples: number; with_confidence: number; without_confidence: number; correct: number; incorrect: number;
+  without_confidence_reasons?: { missing: number; invalid: number };
+  mean_confidence: number | null; accuracy: number | null;
+  quadrants: { hc_correct: number; hc_incorrect: number; lc_correct: number; lc_incorrect: number };
+  auto_accepted: number; high_confidence_error_rate: number | null; review_workload: number; review_coverage: number | null;
+  bins: CalibrationBin[]; risk_coverage: { threshold: number; accepted: number; coverage: number | null; risk: number | null }[];
+  established: boolean; not_established_reasons: string[]; held_out_policy: CalibrationPolicy | null;
+};
+export type CalibrationReport = {
+  contract_version: number; threshold: number; correctness: { definition: "exact" | "cer_at_most"; max_cer: number | null };
+  probabilistic: boolean; calibration_metrics_note: string; minimums: { samples: number; per_class: number; per_half: number };
+  populations: CalibrationPopulation[];
+};
+export const getCalibration = (params: URLSearchParams) => request<CalibrationReport>(`/analytics/calibration?${params}`);
 export const recomputeErrors = (id: string) => request<{ recomputed_runs: number }>(`/test-cases/${id}/errors/recompute`, { method: "POST" });
 export type DatasetSample = { document_type_id?: string | null; document_type_name?: string | null; id: string; test_case_id?: string; global_field_id?: string | null; field_index?: number | null; document_id: string; filename: string; page_number: number | null; roi: import("@/types").ROI; ground_truth_raw: string; updated_at: string; source_sha256: string | null; categories: string[]; source_available?: boolean };
 export const getDatasetSamples = (params: URLSearchParams) => request<{ total: number; items: DatasetSample[] }>(`/dataset/samples?${params}`);

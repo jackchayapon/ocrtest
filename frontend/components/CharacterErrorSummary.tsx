@@ -25,6 +25,7 @@ export default function CharacterErrorSummary({caseId,pipelineId,fieldId,mode,ev
  {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">กำลังโหลดรายละเอียด…</p>}
  {run&&<>
  <p className="font-semibold break-words">{run.pipeline_name} · ประเมิน {run.evaluated_scopes}/{run.total_scopes} ส่วน</p>
+ <p className="text-sm text-slate-600" data-testid="metric-unit-note">จำนวนข้อผิดพลาดและ CER นับทีละอักขระ (code point) — สระและวรรณยุกต์นับแยกจากพยัญชนะ ส่วนไฮไลต์ในข้อความแสดงทั้งกลุ่มตัวอักษรที่มองเห็น จึงอาจครอบมากกว่าหนึ่งอักขระ</p>
  {run.scopes.filter(s=>s.state!=="ready").map((s,i)=><p key={i} className="text-amber-800">Field {s.field_index??"ทั้งเอกสาร"}: {states[s.state]??s.state}</p>)}
  {run.status==="error"&&<p>Pipeline ประมวลผลไม่สำเร็จ</p>}{!run.scopes.length&&<p>ยังไม่มีรายละเอียด Field สำหรับผลนี้</p>}
  <button className="button secondary" aria-pressed={character===undefined} onClick={()=>{if(character!==undefined){setData(null);setCharacter(undefined);}}}>แสดงข้อผิดพลาดทั้งหมด</button>
@@ -32,7 +33,9 @@ export default function CharacterErrorSummary({caseId,pipelineId,fieldId,mode,ev
  <span className="font-semibold">{c.display} · {c.name}: {c.total}</span><span className="block text-slate-500">อ่านผิด {c.substitution} / อ่านขาดหาย {c.deletion} / อ่านเกิน {c.insertion} · {c.code_point}</span></button>)}</div>
  {run.statistics.characters.length>6&&<button className="text-indigo-700 underline" onClick={()=>setAll(v=>!v)}>{all?"แสดงน้อยลง":"แสดงอักขระทั้งหมด"}</button>}
  {!!run.statistics.confusion_pairs.length&&<p>คู่ตัวอักษรที่อ่านสับสน: {run.statistics.confusion_pairs.slice(0,5).map(p=>`${p.expected} → ${p.predicted} (${p.count})`).join(", ")}</p>}
- {embedded&&run.scopes.map((scope,i)=><section key={i} className="space-y-2 rounded-lg border p-3"><h4>Field {scope.field_index??"ทั้งเอกสาร"}</h4><p className="whitespace-pre-wrap"><strong>Ground Truth: </strong>{scope.display_ground_truth??"—"}</p><p className="whitespace-pre-wrap"><strong>OCR: </strong>{scope.display_ocr_text??"—"}</p></section>)}
+ {/* Fields with errors show their GT and OCR once, in FieldErrorDetails below; only the
+     error-free ones are listed here so no text is drawn twice. */}
+ {embedded&&run.scopes.filter(s=>s.state==="ready"&&!s.details.length).map((scope,i)=><section key={i} className="space-y-2 rounded-lg border p-3" data-testid="error-free-scope"><h4>Field {scope.field_index??"ทั้งเอกสาร"} · ไม่พบข้อผิดพลาด{character!==undefined?"ของอักขระที่เลือก":""}</h4><p className="whitespace-pre-wrap"><strong>Ground Truth: </strong>{scope.display_ground_truth??"—"}</p><p className="whitespace-pre-wrap"><strong>OCR: </strong>{scope.display_ocr_text??"—"}</p></section>)}
  {data&&<FieldErrorDetails key={`${caseId}:${pipelineId}:${mode}:${character??"all"}`} data={data} run={run} onCrop={onCrop}/>}
  </>}
  </div>}

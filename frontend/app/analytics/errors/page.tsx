@@ -6,6 +6,8 @@ import * as api from "@/lib/api";
 import type { Category, PipelineConfig } from "@/types";
 import { categoryLabel, pipelineLabel, userError } from "@/lib/i18n/th";
 import { PageHeader, EmptyState, LoadingState } from "@/components/ConsoleUI";
+import DebugPanel from "@/components/DebugPanel";
+import { ContractCohortNotice } from "@/components/AnalyticsKpis";
 
 function unit(value: string | null) {
   if (value === null) return "∅";
@@ -19,10 +21,13 @@ function ErrorAnalysis() {
     text_kind: "final",
     test_case_id: params.get("test_case_id") ?? "",
     document: params.get("document") ?? "",
+    // One Evaluation Contract cohort at a time, always sent: the two contracts count errors
+    // differently, so their events are never listed together.
+    contract_version: params.get("contract_version") === "2" ? "2" : "1",
   });
   const [pipelines, setPipelines] = useState<PipelineConfig[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [data, setData] = useState<{ total: number; items: api.ErrorGroup[] }>({
+  const [data, setData] = useState<api.ErrorAnalysis>({
     total: 0,
     items: [],
   });
@@ -32,6 +37,7 @@ function ErrorAnalysis() {
     [working, setWorking] = useState(false);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [timing, setTiming] = useState<{ ms: number; status: string } | null>(null);
   useEffect(() => {
     let active = true;
     async function load() {
@@ -43,8 +49,19 @@ function ErrorAnalysis() {
         );
         params.set("offset", String(offset));
         params.set("limit", "50");
+        const started = performance.now();
+        const analysis = api.getErrorAnalysis(params).then(
+          (value) => {
+            if (active) setTiming({ ms: Math.round(performance.now() - started), status: "ok" });
+            return value;
+          },
+          (reason: unknown) => {
+            if (active) setTiming({ ms: Math.round(performance.now() - started), status: reason instanceof api.APIError ? `http_${reason.status}` : "network_error" });
+            throw reason;
+          },
+        );
         const [result, configs, tags] = await Promise.all([
-          api.getErrorAnalysis(params),
+          analysis,
           api.getPipelines(),
           api.getCategories(),
         ]);
@@ -91,8 +108,34 @@ function ErrorAnalysis() {
         title="วิเคราะห์ข้อผิดพลาด OCR"
         description="การแทนที่ การตกหล่น และการแทรก · ผลล่าสุดต่อชุดทดสอบและ Pipeline"
       />
+      <DebugPanel
+        title="Error Analysis request"
+        groups={timing ? [{ title: "GET /api/analytics/errors", entries: [
+          { key: "elapsed_ms", label: "เวลาตอบกลับที่ browser วัด (ms)", value: timing.ms },
+          { key: "api_status", label: "ผลการเรียก API", value: timing.status },
+          { key: "groups_total", label: "จำนวนกลุ่มทั้งหมด", value: data.total },
+          { key: "groups_page", label: "กลุ่มในหน้านี้", value: data.items.length },
+          { key: "offset", label: "offset", value: offset },
+          { key: "error_level", label: "error_level", value: filters.error_level },
+          { key: "text_kind", label: "text_kind", value: filters.text_kind },
+          { key: "contract_version", label: "contract_version", value: filters.contract_version },
+          { key: "other_contract_results", label: "ผลของสัญญาอื่นที่ไม่นับในหน้านี้", value: data.other_contract_results ?? 0 },
+        ] }] : []}
+      />
       <section className="panel panel-body">
         <div className="flex flex-wrap gap-3">
+          <label>
+            สัญญาการประเมิน
+            <select
+              aria-label="สัญญาการประเมิน"
+              className="select"
+              value={filters.contract_version}
+              onChange={(e) => change("contract_version", e.target.value === "2" ? "2" : "1")}
+            >
+              <option value="1">Evaluation Contract v1 (ค่าเริ่มต้น)</option>
+              <option value="2">Evaluation Contract v2 (จับคู่ทั้งภาพ)</option>
+            </select>
+          </label>
           <label>
             Pipeline
             <select
@@ -182,7 +225,8 @@ function ErrorAnalysis() {
           <button
             className="button secondary"
             onClick={() => {
-              setFilters({ error_level: "char", text_kind: "final" });
+              // The contract is the cohort being read, not a filter: clearing filters keeps it.
+              setFilters((old) => ({ error_level: "char", text_kind: "final", contract_version: old.contract_version }));
               setOffset(0);
             }}
           >
@@ -224,6 +268,22 @@ function ErrorAnalysis() {
           </button>
         </div>
       )}
+      {!loading && !error && (
+        <>
+          <ContractCohortNotice summary={data} />
+          {(data.other_contract_results ?? 0) - (data.superseded_results ?? 0) > 0 && (
+            <p>
+              <button
+                className="button secondary small"
+                data-testid="show-other-contract"
+                onClick={() => change("contract_version", filters.contract_version === "2" ? "1" : "2")}
+              >
+                ดูข้อผิดพลาดของ Evaluation Contract v{filters.contract_version === "2" ? 1 : 2}
+              </button>
+            </p>
+          )}
+        </>
+      )}
       {loading ? (
         <LoadingState label="กำลังโหลดข้อผิดพลาด…" />
       ) : (
@@ -231,7 +291,7 @@ function ErrorAnalysis() {
         (data.items.length ? (
           <section className="panel">
             <div className="panel-header">
-              <h2>{data.total} รูปแบบข้อผิดพลาด</h2>
+              <h2>{data.total} รูปแบบข้อผิดพลาด · Evaluation Contract v{data.contract_version ?? 1}</h2>
             </div>
             <div className="table-wrap">
               <table className="data-table">

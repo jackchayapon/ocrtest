@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {waitForJobResults} from './job-results';
 
 const api=process.env.E2E_API_URL||'http://127.0.0.1:8100';
-// Ceiling: 80 Fields x 5 Pipelines. Six available pipelines are needed to show the sixth is refused;
+// V3.4 ceiling: 240 Fields x 5 Pipelines. Six available pipelines are needed to show the sixth is refused;
 // any created here are deleted afterwards.
 const created:string[]=[];
 test.beforeEach(async({request})=>{
@@ -13,7 +13,7 @@ test.beforeEach(async({request})=>{
 });
 test.afterEach(async({request})=>{while(created.length)await request.delete(`${api}/api/pipelines/${created.pop()}`);});
 
-for(const count of [40,80])test(`${count} Fields x5: one real Job, bounded selection, bulk GT, focus and refresh`,async({page,request})=>{
+for(const count of [40,80,240])test(`${count} Fields x5: one real Job, bounded selection, bulk GT, focus and refresh`,async({page,request})=>{
  test.setTimeout(count>80?600000:180000);
  const errors:string[]=[];let jobs=0,bulk=0,individual=0;
  page.on('pageerror',e=>errors.push(e.message));
@@ -24,9 +24,9 @@ for(const count of [40,80])test(`${count} Fields x5: one real Job, bounded selec
  const fields=Array.from({length:count},(_,i)=>({id:randomUUID(),field_index:i+1,source:'manual',ground_truth_raw:'',roi:{x1:Math.floor(i%cols*document.width/cols+2),y1:Math.floor(Math.floor(i/cols)*document.height/rows+2),x2:Math.floor((i%cols+1)*document.width/cols-2),y2:Math.floor((Math.floor(i/cols)+1)*document.height/rows-2)}}));
  const saved=await request.put(api+`/api/test-cases/${c.id}/global-fields`,{data:{fields,confirmed:true}});expect(saved.status()).toBe(200);
  await page.goto(`/workflow/${c.id}/layout`);await expect(page.getByTestId('global-field-nav')).toHaveCount(count);
- if(count===80)await expect(page.getByRole('button',{name:'เพิ่มกรอบ Manual',exact:true})).toBeDisabled();
+ if(count===240)await expect(page.getByRole('button',{name:'เพิ่มกรอบ Manual',exact:true})).toBeDisabled();
  await page.goto(`/workflow/${c.id}/pipelines`);
- await expect(page.getByTestId('job-workload-limits')).toContainText('80 Fields และ 5 Pipelines');
+ await expect(page.getByTestId('job-workload-limits')).toContainText('240 Fields และ 5 Pipelines');
  const options=page.getByTestId('pipeline-options');
  await expect(options.locator('input:checked')).toHaveCount(5);
  await expect(page.getByRole('button',{name:'Run OCR',exact:true})).toBeEnabled();

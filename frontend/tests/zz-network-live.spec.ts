@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import type { PipelineRun, TestCase } from "../types";
 import {waitForJobResults} from "./job-results";
+import {inspectArchive} from "./python-runtime";
 
 const api = process.env.E2E_API_URL || "http://127.0.0.1:8100";
 const definitions = [
@@ -87,11 +87,11 @@ test("isolated real backend: browser upload, Auto/Manual layout, multi OCR, GT, 
     let individualReads = 0;
     page.on("request", r => { if (/\/api\/(matrix|analytics\/comparison)(\?|$)/.test(r.url())) individualReads++; });
     const bundle = page.waitForResponse(r => r.url().includes("/api/analytics/summary") && r.url().includes("dashboard=true"));
-    await page.goto("/matrix");
+    await page.goto("/matrix?mode=detailed");
     const snapshot = await (await bundle).json();
     expect(snapshot.matrix.map((r: { pipeline_id: string }) => r.pipeline_id)).toEqual(expect.arrayContaining(ids));
     expect(snapshot.comparison).toBeTruthy();
-    await expect(page.getByRole("table", { name: "All Pipelines" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Pipeline ทั้งหมด" })).toBeVisible();
     expect(individualReads).toBe(0);
     expect(errors).toEqual([]);
   } finally {
@@ -128,10 +128,7 @@ test("isolated real backend: PDF pages, single pipeline, batch, confirmed GT dat
     expect(zip.status()).toBe(200);
     const archive = await zip.body();
     expect(archive.subarray(0, 2).toString()).toBe("PK");
-    const python = path.resolve(process.platform === "win32" ? "../backend/.venv/Scripts/python.exe" : "../backend/.venv/bin/python");
-    const inspected = spawnSync(python, ["-c", "import sys,io,json; from zipfile import ZipFile; from PIL import Image; z=ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; image=Image.open(io.BytesIO(z.read('dataset/images/000001.png'))); print(json.dumps({'label':z.read('dataset/label.txt').decode('utf-8'),'size':image.size}))"], { input: archive });
-    expect(inspected.status).toBe(0);
-    const contents = JSON.parse(inspected.stdout.toString());
+    const contents = JSON.parse(inspectArchive("import sys,io,json; from zipfile import ZipFile; from PIL import Image; z=ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; image=Image.open(io.BytesIO(z.read('dataset/images/000001.png'))); print(json.dumps({'label':z.read('dataset/label.txt').decode('utf-8'),'size':image.size}))", archive));
     expect(contents.label).toBe("images/000001.png\tกำลัง ทดสอบ ภาษาไทย\n");
     expect(contents.size).toEqual([selected.document.width, selected.document.height]);
     const edited = await request.put(`${api}/api/pipelines/${pipeline.pipeline_id}/definition`, { data: { ...definitions[0], name: "Network smoke renamed" } });
@@ -214,10 +211,7 @@ for (const input of [
       expect(result.runs[0].fields[0].diagnostics.crop_sha256).toBe(cropHash);
       const exported = await request.post(`${api}/api/dataset/export`, { data: { global_field_ids: [fieldId] } });
       expect(exported.status()).toBe(200);
-      const python = path.resolve(process.platform === "win32" ? "../backend/.venv/Scripts/python.exe" : "../backend/.venv/bin/python");
-      const inspected = spawnSync(python, ["-c", "import sys,io,json,hashlib; from zipfile import ZipFile; from PIL import Image; z=ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; b=z.read('dataset/images/000001.png'); print(json.dumps({'files':sorted(z.namelist()),'label':z.read('dataset/label.txt').decode('utf-8'),'hash':hashlib.sha256(b).hexdigest(),'size':Image.open(io.BytesIO(b)).size}))"], { input: await exported.body() });
-      expect(inspected.status).toBe(0);
-      const contents = JSON.parse(inspected.stdout.toString());
+      const contents = JSON.parse(inspectArchive("import sys,io,json,hashlib; from zipfile import ZipFile; from PIL import Image; z=ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; b=z.read('dataset/images/000001.png'); print(json.dumps({'files':sorted(z.namelist()),'label':z.read('dataset/label.txt').decode('utf-8'),'hash':hashlib.sha256(b).hexdigest(),'size':Image.open(io.BytesIO(b)).size}))", await exported.body()));
       expect(contents.files).toEqual(["dataset/images/000001.png", "dataset/label.txt"]);
       expect(contents.label).toBe(`images/000001.png\t${label}\n`);
       expect(contents.hash).toBe(cropHash);
