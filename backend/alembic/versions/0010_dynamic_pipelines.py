@@ -1,6 +1,7 @@
 """Add model registry and configurable DET/REC pipelines, preserving existing runs."""
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+
 from alembic import op
 
 revision = "0010_dynamic_pipelines"

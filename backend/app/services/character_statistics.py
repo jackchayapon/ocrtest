@@ -47,12 +47,8 @@ def character_identity(char):
     )
 
 
-def character_statistics(prediction, ground_truth):
-    reference, predicted = character_text(ground_truth), character_text(prediction)
-    if len(reference) + len(predicted) > 40_000:
-        raise AppError(
-            "Evaluation detail exceeds 40,000 normalized characters; select a field", 413
-        )
+def check_work(reference, predicted):
+    """Bound one alignment before it starts."""
     left, right = reference, predicted
     prefix = 0
     while prefix < min(len(left), len(right)) and left[prefix] == right[prefix]:
@@ -65,7 +61,37 @@ def character_statistics(prediction, ground_truth):
         left, right = left[:-suffix], right[:-suffix]
     if len(left) * len(right) > 16_000_000:
         raise AppError("Alignment work limit exceeded; select a smaller field", 413)
-    events = align_errors(reference, predicted)
+
+
+def check_size(characters):
+    if characters > 40_000:
+        raise AppError(
+            "Evaluation detail exceeds 40,000 normalized characters; select a field", 413
+        )
+
+
+def character_statistics(prediction, ground_truth):
+    reference, predicted = character_text(ground_truth), character_text(prediction)
+    check_size(len(reference) + len(predicted))
+    check_work(reference, predicted)
+    return statistics_view(align_errors(reference, predicted), len(reference))
+
+
+def grouped_character_statistics(pairs):
+    """Character statistics of a grouped (Evaluation Contract v2) evaluation: every confirmed
+    correspondence group is aligned on its own; positions are offsets in the joined group texts
+    (one group per line, see ``correspondence_scoring``)."""
+    normalized = [(character_text(reference), character_text(prediction)) for prediction, reference in pairs]
+    check_size(sum(len(reference) + len(predicted) for reference, predicted in normalized))
+    events, ref_offset, pred_offset = [], 0, 0
+    for reference, predicted in normalized:
+        check_work(reference, predicted)
+        events += align_errors(reference, predicted, ref_offset, pred_offset)
+        ref_offset, pred_offset = ref_offset + len(reference) + 1, pred_offset + len(predicted) + 1
+    return statistics_view(events, sum(len(reference) for reference, _ in normalized))
+
+
+def statistics_view(events, gt_characters):
     counts = Counter(e["error_type"] for e in events)
     by_char, pairs = {}, Counter()
     for event in events:
@@ -83,7 +109,7 @@ def character_statistics(prediction, ground_truth):
         substitution=counts["substitution"],
         deletion=counts["deletion"],
         insertion=counts["insertion"],
-        gt_characters=len(reference),
+        gt_characters=gt_characters,
         characters=sorted(by_char.values(), key=lambda r: (-r["total"], r["character"])),
         confusion_pairs=[
             dict(expected=a, predicted=b, count=n) for (a, b), n in pairs.most_common()

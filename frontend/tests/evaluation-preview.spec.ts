@@ -3,7 +3,7 @@ import type {FieldComparison,TestCase} from "../types";
 
 const evaluation={cer:0.1052631578947368,wer:0.5,exact_match:false,spans:[],character_edits:2,word_edits:1,gt_characters:19,gt_words:2,normalized_ocr:"",normalized_ground_truth:""} as unknown as FieldComparison;
 const DETAIL=["Field","ข้อความจริง (Ground Truth)","Pipeline","ข้อความที่ OCR อ่านได้","อ่านผิด","อ่านเกิน","อ่านขาดหาย","รายละเอียดข้อผิดพลาด","CER (%)","WER (%)","Exact Match","Confidence","สถานะ","ผล OCR ID"];
-const SUMMARY=["Pipeline","CER (%)","WER (%)","อ่านผิด","อ่านเกิน","อ่านขาดหาย","ข้อผิดพลาดรวม","สถานะการประเมิน","Field สำเร็จ","Field ทั้งหมด","Exact Match","Confidence","สถานะ Pipeline"];
+const SUMMARY=["Pipeline","CER (%)","WER (%)","อ่านผิด","อ่านเกิน","อ่านขาดหาย","ข้อผิดพลาดรวม","สถานะการประเมิน","Field สำเร็จ","Field ทั้งหมด","Exact Match","Confidence","สถานะ Pipeline","Evaluation Contract"];
 const kinds=(labels:string[])=>labels.map(label=>({label,kind:/%|Confidence/.test(label)?"percent":label==="Exact Match"?"flag":/^อ่าน|รวม|Field (สำเร็จ|ทั้งหมด)/.test(label)?"count":"text"}));
 
 async function open(page:Page,{fields:count=3,pipelines=2}={}){
@@ -14,9 +14,9 @@ async function open(page:Page,{fields:count=3,pipelines=2}={}){
   ?[`Field ${f.field_index}`,f.ground_truth_raw,run.pipeline_name,"",null,null,null,"Field ประมวลผลล้มเหลว",null,null,null,null,"Field ประมวลผลล้มเหลว",run.id]
   :[`Field ${f.field_index}`,"  ที่อยู่\nบรรทัด ๒",run.pipeline_name,"=1+1 <b>x</b>",2,0,0,'อ่านผิด "ก" เป็น "ข" 2 ครั้ง',0.1052631578947368,0.5,false,0.9,"ประเมินสำเร็จ",run.id]));
  const preview={title:"OCRLab — ผลการประเมิน OCR",revision:record.updated_at,exportable:true,export_notice:null as string|null,
-  metadata:[{label:"ชื่อเอกสาร",value:"synthetic.png"},{label:"หมายเลขหน้า",value:1},{label:"กติกาการประเมิน",value:"rules-v1"},{label:"หมายเหตุ",value:"CER = ข้อผิดพลาดระดับอักขระ"}],
+  metadata:[{label:"ชื่อเอกสาร",value:"synthetic.png"},{label:"หมายเลขหน้า",value:1},{label:"กติกาการประเมิน",value:"rules-v1",note:"Evaluation Contract v1"},{label:"หมายเหตุ",value:"CER = ข้อผิดพลาดระดับอักขระ"}],
   detail:{title:"รายละเอียด",columns:kinds(DETAIL),rows:detail},
-  summary:{title:"สรุป",columns:kinds(SUMMARY),rows:record.runs.map((run,i)=>[run.pipeline_name,0.1052631578947368,0.5,6,0,0,6,i?"บางส่วน (Partial)":"ครบ",count-i,count,false,0.9,"success"])}};
+  summary:{title:"สรุป",columns:kinds(SUMMARY),rows:record.runs.map((run,i)=>[run.pipeline_name,0.1052631578947368,0.5,6,0,0,6,i?"บางส่วน (Partial)":"ครบ",count-i,count,false,0.9,"success","v1"])}};
  const requests:{url:string;method:string;body:string|null}[]=[];
  let respond:(()=>{status?:number;json:unknown})|null=null,gate:Promise<void>|null=null;
  await page.route("**/api/**",async route=>{

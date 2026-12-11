@@ -1,8 +1,9 @@
-import httpx
-import pytest
 from urllib.parse import parse_qsl, urlsplit
 
-from app.services.gt_prefill_service import prefill_pipeline, DETECTION, RECOGNITION
+import httpx
+import pytest
+
+from app.services.gt_prefill_service import DETECTION, RECOGNITION, prefill_pipeline
 from tests.test_benchmark_pipeline import parts
 from tests.test_global_layout import layout
 from tests.upstream_fixture import response as upstream

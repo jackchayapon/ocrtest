@@ -123,11 +123,12 @@ def test_adapter_releases_owned_pixels_before_rec_wait(settings, monkeypatch, sh
         crop = images.canonical_crop(original, roi, share_source=share)
         adapter = BenchmarkPipelineAdapter(config(), settings)
         seen = []
-        rectify = adapter.images.rectify_quad
-        def tracked(image, polygon):
+        # V3.2 (23d3478): the adapter rectifies a DET line batch with rectify_quads.
+        rectify = adapter.images.rectify_quads
+        def tracked(image, polygons):
             seen.append(image)
-            return rectify(image, polygon)
-        monkeypatch.setattr(adapter.images, "rectify_quad", tracked)
+            return rectify(image, polygons)
+        monkeypatch.setattr(adapter.images, "rectify_quads", tracked)
         async def send(request):
             if request["url"].endswith(DETECTION_ENDPOINT):
                 return det

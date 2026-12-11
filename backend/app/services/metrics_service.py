@@ -71,8 +71,98 @@ def levenshtein(reference: Sequence, prediction: Sequence) -> int:
     return _distance_row(reference, prediction)[-1]
 
 
+# Match masks kept in memory at once by `_distance_row`, in bits (16 MiB of mask data). A mask has
+# one bit per reference unit, so the table of a text with many distinct units grows with
+# distinct units x length: 100,000 distinct code points would need 1.25 GB.
+MATCH_TABLE_BITS = 128 * 1024 * 1024
+
+
+def _match_masks(reference: Sequence, prediction: Sequence):
+    """unit -> bit mask of its positions in ``reference``, as a lookup function.
+
+    Only units that occur in ``prediction`` are ever looked up, so only those get a mask. When all
+    of them fit `MATCH_TABLE_BITS` the masks are built once (every ordinary document). Otherwise
+    the positions are kept (linear in the reference) and masks are built on demand, with at most
+    as many held as fit the budget: the same values, bounded memory, at most one extra pass over a
+    mask per prediction unit.
+    """
+    m, wanted = len(reference), set(prediction)
+    if len(wanted) * m <= MATCH_TABLE_BITS:
+        match: dict = {}
+        for i, unit in enumerate(reference):
+            if unit in wanted:
+                match[unit] = match.get(unit, 0) | (1 << i)
+        return lambda unit: match.get(unit, 0)
+    positions: dict = {}  # unit -> one position, or a list of positions
+    for i, unit in enumerate(reference):
+        if unit in wanted:
+            seen = positions.get(unit)
+            if seen is None:
+                positions[unit] = i
+            elif isinstance(seen, list):
+                seen.append(i)
+            else:
+                positions[unit] = [seen, i]
+    width, capacity, held = (m + 7) // 8, max(1, MATCH_TABLE_BITS // m), {}
+
+    def lookup(unit):
+        value = held.get(unit)
+        if value is None:
+            where = positions.get(unit)
+            if where is None:
+                return 0
+            if isinstance(where, list):
+                bits = bytearray(width)
+                for i in where:
+                    bits[i >> 3] |= 1 << (i & 7)
+                value = int.from_bytes(bits, "little")
+            else:
+                value = 1 << where
+            if len(held) >= capacity:
+                del held[next(iter(held))]  # oldest first
+            held[unit] = value
+        return value
+    return lookup
+
+
 def _distance_row(reference: Sequence, prediction: Sequence) -> list[int]:
-    """Shared unit-cost recurrence for both metrics and alignment."""
+    """Last row of the unit-cost edit-distance table: D[len(reference)][j] for every prefix
+    prediction[:j]. Shared by metrics and alignment.
+
+    Bit-parallel form of the same recurrence (Hyyrö 2003, global distance): one column of
+    vertical differences is a Python int with one bit per reference unit, so a column costs a
+    few integer operations instead of len(reference) Python steps. The values are exactly those
+    of the textbook DP (`_distance_row_reference`, kept for the equivalence tests). Working
+    memory is bounded: a few integers of len(reference) bits plus `_match_masks`.
+    """
+    m = len(reference)
+    if not m:
+        return list(range(len(prediction) + 1))
+    try:
+        match = _match_masks(reference, prediction)
+    except TypeError:  # unhashable units: only the textbook recurrence can compare them
+        return _distance_row_reference(reference, prediction)
+    mask, last = (1 << m) - 1, 1 << (m - 1)
+    vp, vn, score, row = mask, 0, m, [m]
+    for unit in prediction:
+        x = match(unit) | vn
+        d0 = (((x & vp) + vp) ^ vp) | x
+        hp = vn | (~(d0 | vp) & mask)
+        hn = d0 & vp
+        if hp & last:
+            score += 1
+        elif hn & last:
+            score -= 1
+        hp = ((hp << 1) | 1) & mask
+        hn = (hn << 1) & mask
+        vp = hn | (~(d0 | hp) & mask)
+        vn = hp & d0
+        row.append(score)
+    return row
+
+
+def _distance_row_reference(reference: Sequence, prediction: Sequence) -> list[int]:
+    """Textbook O(n·m) recurrence; the specification `_distance_row` must reproduce."""
     previous = list(range(len(prediction) + 1))
     for i, left in enumerate(reference, 1):
         current = [i]
@@ -152,15 +242,19 @@ def align_errors(
     )
 
 
-def error_breakdown(prediction: str, ground_truth: str) -> list[dict]:
+def error_breakdown(prediction: str, ground_truth: str, levels=("char", "word")) -> list[dict]:
+    """Aligned error events per level. `levels` only skips work: the events of a level are the
+    same whether or not the other level is computed."""
     reference, predicted = normalize_text(ground_truth), normalize_text(prediction)
+    units = {
+        "char": lambda: (character_text(reference), character_text(predicted)),
+        "word": lambda: (tokenize_words(reference), tokenize_words(predicted)),
+    }
     return [
         dict(error_level=level, **event)
-        for level, ref, pred in (
-            ("char", character_text(reference), character_text(predicted)),
-            ("word", tokenize_words(reference), tokenize_words(predicted)),
-        )
-        for event in align_errors(ref, pred)
+        for level in ("char", "word")
+        if level in levels
+        for event in align_errors(*units[level]())
     ]
 
 

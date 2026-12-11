@@ -82,7 +82,7 @@ def detail(seed, size):
 
 @pytest.mark.parametrize("sizes", [[0], [3], [2000, 1, 40000], [70000, 70000]])
 def test_deferred_values_encode_to_exactly_the_bytes_of_the_built_values(sizes):
-    """A Deferred value is sent byte-for-byte as JSONEncoder writes the built value in place."""
+    """V3.2: a Deferred value is sent byte-for-byte as JSONEncoder writes the built value in place."""
     from fastapi.encoders import jsonable_encoder
     values = [detail(seed, size) for seed, size in enumerate(sizes)]
     expected = JSONResponse(jsonable_encoder({"test_case_id": "c", "runs": values, "tail": [1, {"k": "ข"}]})).body
@@ -135,7 +135,7 @@ def test_a_failing_deferred_value_fails_before_success_headers_are_created():
 
 
 def eager_case_body(client, case_id, monkeypatch):
-    """Bytes of the eager construction of a detailed test case: nothing deferred or pre-encoded."""
+    """Bytes of the V3.1 construction of a detailed test case: nothing deferred or pre-encoded."""
     from app.repositories.benchmark_repository import BenchmarkRepository
     from app.services import serializers
     with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
@@ -145,18 +145,33 @@ def eager_case_body(client, case_id, monkeypatch):
         return JSONResponse(json_response.jsonable_encoder({**serializers.test_case_json(record), "runs": runs})).body, runs
 
 
-def test_full_image_detail_is_byte_identical(client, document, registered_catalog, settings, monkeypatch):
-    """Whole-document detail with per-line comparisons equals the eager construction byte for byte."""
+def test_full_image_v1_and_v2_detail_is_byte_identical(client, document, registered_catalog, settings, monkeypatch):
+    """Whole-document detail with per-line comparisons, scored by v2 groups (grouped_compare)
+    and by v1 (compare_field): the evaluate response equals the eager construction byte for byte."""
+    from tests.test_evaluation_contract_v2_api import _v2
     from tests.test_full_image_alignment import setup_case
     root, field, run_id, payload = setup_case(client, document, settings)
-    assert client.put(root + "/full-image-alignment", json=payload).status_code == 200
-    evaluated = client.post(root + "/evaluate", json=dict(
-        mode="auto", global_field_ids=[field["id"]], require_complete_gt=True))
+    fid = next(r for r in client.get(root).json()["runs"] if r["id"] == run_id)["fields"][0]["id"]
+    box = [f"{fid}:{i}" for i in range(3)]
+    decision = _v2(payload, [([box[1]], ["gt-0"]), ([box[0]], ["gt-1"])], extra=[box[2]])
+    assert client.put(root + "/full-image-alignment", json=decision).status_code == 200
+    evaluate = dict(mode="auto", global_field_ids=[field["id"]], require_complete_gt=True)
+    v2 = client.post(root + "/evaluate", json=evaluate)
     expected, runs = eager_case_body(client, root.rsplit("/", 1)[1], monkeypatch)
     target = next(r for r in runs if r["id"] == run_id)["document_evaluation"]
-    assert target["line_evaluations"] and target["spans"]
-    assert evaluated.status_code == 200 and evaluated.content == expected
-    assert client.get(root).content == expected
+    assert target["contract_version"] == 2 and len(target["line_evaluations"]) == 4 and target["events"]
+    assert v2.status_code == 200 and v2.content == expected
+    assert client.get(root).content == expected[:-1] + b',"source_available":true}'
+
+    assert client.delete(root + "/full-image-alignment/" + run_id).status_code == 200
+    payload["overrides"] = [dict(box_id=fid + ":0", reference_id="gt-1"), dict(box_id=fid + ":1", reference_id="gt-0"),
+                            dict(box_id=fid + ":2", reference_id=None)]
+    assert client.put(root + "/full-image-alignment", json=payload).status_code == 200
+    v1 = client.post(root + "/evaluate", json=evaluate)
+    expected, runs = eager_case_body(client, root.rsplit("/", 1)[1], monkeypatch)
+    target = next(r for r in runs if r["id"] == run_id)["document_evaluation"]
+    assert "contract_version" not in target and target["line_evaluations"] and target["spans"]
+    assert v1.status_code == 200 and v1.content == expected
 
 
 def test_every_route_with_deferred_runs_sends_them_through_bounded_json_response():
@@ -180,7 +195,7 @@ def test_every_route_with_deferred_runs_sends_them_through_bounded_json_response
 
 
 def test_evaluate_builds_the_detail_of_one_run_at_a_time(client, document, monkeypatch):
-    """(Mismatch workload: ~140 MB of Python objects for three runs held together).
+    """V3.2 regression (Mismatch workload: ~140 MB of Python objects for three runs held together).
     Through the real route: when a run's detailed view is built, no earlier run's view is alive."""
     import gc
     import weakref
@@ -214,7 +229,7 @@ def test_evaluate_builds_the_detail_of_one_run_at_a_time(client, document, monke
 
 
 def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, document, monkeypatch):
-    """Every route that sends detailed runs sends the bytes the eager construction encodes to,
+    """Every route that sends detailed runs sends the bytes the V3.1 eager construction encodes to,
     with per-field and whole-document character detail present."""
     from app.repositories.benchmark_repository import BenchmarkRepository
     from app.services import serializers
@@ -233,7 +248,7 @@ def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, documen
     assert evaluated.status_code == whole.status_code == 200
 
     def expected(shape):
-        # The eager construction: every value built eagerly, nothing encoded ahead of time.
+        # The V3.1 construction: every value built eagerly, nothing encoded ahead of time.
         with monkeypatch.context() as patch, client.app.state.database.session_factory() as session:
             patch.setattr(serializers, "encoded", lambda value: value)
             record = BenchmarkRepository(session).test_case(case["id"])
@@ -245,7 +260,7 @@ def test_detail_routes_send_the_same_bytes_as_the_eager_run_view(client, documen
 
     with_runs = lambda record, runs: {**test_case_json(record), "runs": runs}  # noqa: E731
     assert whole.content == expected(with_runs)
-    assert client.get(root).content == expected(with_runs)
+    assert client.get(root).content == expected(lambda r, runs: {**with_runs(r, runs), "source_available": True})
     assert client.get(root + "/results").content == expected(lambda r, runs: {"test_case_id": case["id"], "runs": runs})
     job_runs = json.loads(client.get(f"/api/ocr-jobs/{job['job_id']}/results").content)["runs"]
     by_id = {run["id"]: run for run in json.loads(expected(lambda r, runs: {"runs": runs}))["runs"]}

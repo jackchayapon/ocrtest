@@ -1,7 +1,11 @@
 ﻿"""Error alignment is a requested read operation, never a persisted event stream."""
 from collections import defaultdict
 
+from sqlalchemy import select
+
+from app.db.models import TestCase as CaseRecord
 from app.schemas.contracts import BenchmarkFilters
+from app.services.evaluation_snapshot import run_alignment, scored_pairs
 from app.services.matrix_service import MatrixService
 from app.services.metrics_service import error_breakdown
 
@@ -11,22 +15,25 @@ class ErrorRepository:
         self.session = session
 
     def aggregate(self, filters, limit, offset):
-        service = MatrixService(self.session)
+        service = MatrixService(self.session, filters.contract_version)
         cases = service.repository.cases(BenchmarkFilters(pipeline=filters.pipeline,
             category=filters.category, document=filters.document), analytics=True, texts=True, test_case_id=filters.test_case_id)
         groups = defaultdict(lambda: {'count': 0, 'cases': {}})
         for case, run in service.latest(cases, filters.pipeline):
             if filters.test_case_id and case.id != str(filters.test_case_id):
                 continue
-            if service.evaluation(case, run) is None:
+            if service.cohort_evaluation(case, run) is None:
                 continue
-            if case.workflow == 'global' and case.evaluation_mode == 'per_field':
+            texts = self.grouped_texts(case, run)
+            if texts is not None:
+                pass  # Evaluation Contract v2: the errors of the confirmed correspondence groups
+            elif case.workflow == 'global' and case.evaluation_mode == 'per_field':
                 texts = [(f.ocr_text, f.ground_truth_raw) for f in run.fields if f.confirmed_at and f.evaluation]
             else:
                 prediction = run.raw_text if filters.text_kind == 'raw' and run.raw_text is not None else run.final_text
                 texts = [(prediction, case.ground_truth_raw)]
             for prediction, truth in texts:
-                for event in error_breakdown(prediction or '', truth or ''):
+                for event in error_breakdown(prediction or '', truth or '', levels=(filters.error_level,)):
                     if event['error_level'] != filters.error_level or (filters.error_type and event['error_type'] != filters.error_type):
                         continue
                     key = (run.pipeline_id, event['error_type'], event['ground_truth_unit'], event['ocr_unit'])
@@ -42,4 +49,19 @@ class ErrorRepository:
                 cases=[dict(id=c.id, document_id=c.document_id, filename=c.document.filename,
                     page_number=c.page_number, categories=[t.code for t in c.categories])
                     for c in sorted(group['cases'].values(), key=lambda c: c.id)[:20]]))
-        return dict(total=len(groups), items=items, limit=limit, offset=offset)
+        return dict(total=len(groups), items=items, limit=limit, offset=offset,
+                    **service.cohort_report())
+
+    def grouped_texts(self, case, run):
+        """The (prediction, reference) groups a v2 evaluation was scored from, so the error events
+        add up to the stored edit counts; None for every other evaluation (unchanged path)."""
+        if case.workflow != 'global':
+            return None
+        if case.evaluation_mode == 'per_field':
+            snapshots = [f.evaluation for f in run.fields if f.confirmed_at and f.evaluation]
+        else:
+            snapshots = [run.document_evaluation]
+        if not any((s or {}).get('contract_version') == 2 for s in snapshots):
+            return None
+        alignment = self.session.scalar(select(CaseRecord.full_image_alignment).where(CaseRecord.id == case.id))
+        return scored_pairs(snapshots[0], run_alignment(alignment, run.id))

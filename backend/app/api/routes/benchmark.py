@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.dependencies import RepoDep, SessionDep
 from app.repositories.benchmark_repository import BenchmarkRepository
-from app.schemas.contracts import BenchmarkFilters, ErrorFilters
+from app.schemas.contracts import BenchmarkFilters, CalibrationFilters, ErrorFilters
+from app.services.calibration_service import CalibrationService
 from app.services.config_cache import catalog
 from app.services.error_analysis_service import ErrorAnalysisService
 from app.services.matrix_service import MatrixService
@@ -73,6 +74,13 @@ def document_type_analytics(session: SessionDep, filters: Annotated[BenchmarkFil
 def error_analytics(session: SessionDep, filters: Annotated[ErrorFilters, Depends()],
                     limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)):
     return ErrorAnalysisService(session).aggregate(filters, limit, offset)
+
+
+@router.get("/analytics/calibration")
+def calibration_analytics(session: SessionDep, filters: Annotated[CalibrationFilters, Depends()]):
+    # Read-only: never approves results or changes Ground Truth.
+    return CalibrationService(session).report(filters, threshold=filters.threshold, definition=filters.correctness,
+                                              max_cer=filters.max_cer, target_risk=filters.target_risk)
 
 
 @router.post("/test-cases/{case_id}/errors/recompute")

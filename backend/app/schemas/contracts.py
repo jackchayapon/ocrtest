@@ -201,6 +201,9 @@ class BenchmarkFilters(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     document: UUID | None = None
+    # Evaluation Contract cohort. Results scored under different contracts are never averaged
+    # together; v1 (every result recorded before v2) is the default cohort.
+    contract_version: int = Field(default=1, ge=1, le=2)
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -232,6 +235,22 @@ class ErrorFilters(BaseModel):
     text_kind: Literal["raw", "final"] = "final"
     test_case_id: UUID | None = None
     document: UUID | None = None
+    contract_version: int = Field(default=1, ge=1, le=2)  # same cohort rule as BenchmarkFilters
+
+
+class CalibrationFilters(BaseModel):
+    """REQ-12 confidence vs correctness. One population = pipeline x unit of observation x document type."""
+    pipeline: str | None = Field(default=None, max_length=50)
+    category: str | None = Field(default=None, max_length=50)
+    document_type_id: UUID | None = None
+    level: Literal["field", "result"] | None = None
+    unit: Literal["field", "full_image_field", "document", "roi"] | None = None
+    contract_version: int = Field(default=1, ge=1, le=2)  # same cohort rule as BenchmarkFilters
+    # No universal threshold is asserted: the user sets it; 0.9 is only the starting value.
+    threshold: float = Field(default=0.9, ge=0, le=1)
+    correctness: Literal["exact", "cer_at_most"] = "exact"
+    max_cer: float = Field(default=0.05, ge=0, le=1)
+    target_risk: float | None = Field(default=None, ge=0, le=1)
 
 
 class DatasetExport(InputModel):

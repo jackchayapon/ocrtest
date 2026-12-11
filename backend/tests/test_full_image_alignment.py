@@ -1,7 +1,10 @@
 from uuid import uuid4
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from app.db.models import PipelineRun, TestCase as CaseRecord
+
+from app.db.models import PipelineRun
+from app.db.models import TestCase as CaseRecord
 from tests.test_global_layout import run
 
 

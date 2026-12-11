@@ -6,7 +6,7 @@ import type {EvaluationPreview,EvaluationSelection,PreviewCell,PreviewTable} fro
 import LargeDialog from "./LargeDialog";
 
 const ROWS_PER_PAGE=100,LONG_TEXT=600;
-const WIDTHS={detail:[112,300,200,300,84,84,96,320,96,96,104,112,160,290],summary:[260,96,96,84,84,96,120,150,110,110,104,112,130]};
+const WIDTHS={detail:[112,300,200,300,84,84,96,320,96,96,104,112,160,290],summary:[260,96,96,84,84,96,120,150,110,110,104,112,130,180]};
 const when=(value:string|Date)=>new Date(value).toLocaleString("th-TH",{dateStyle:"medium",timeStyle:"short"});
 
 function LongText({value}:{value:string}){
@@ -64,7 +64,7 @@ export default function EvaluationReportPreview({caseId,selection,note,onClose}:
   {error?<div role="alert" className="space-y-3 rounded-lg border border-amber-400 bg-amber-50 p-4"><p>{error.message}</p>{error.stale?<button type="button" className="button secondary" onClick={()=>window.location.reload()}>โหลดหน้าใหม่</button>:<button type="button" className="button secondary" onClick={()=>{setError(null);setAttempt(n=>n+1);}}>ลองใหม่</button>}</div>
   :!preview?<p role="status" className="flex items-center gap-2 p-4 text-slate-600"><LoaderCircle size={18} className="animate-spin motion-reduce:animate-none"/>กำลังโหลดผลประเมิน…</p>
   :<div data-testid="evaluation-preview" className="flex min-h-full flex-col gap-3 lg:h-full">
-   <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 xl:grid-cols-4">{[...preview.metadata,{label:"ข้อมูลล่าสุดเมื่อ",value:when(preview.revision)},{label:"เปิดดูเมื่อ",value:when(data.opened)}].map(({label,value})=><div key={label} className={`flex min-w-0 gap-2 ${label==="หมายเหตุ"?"sm:col-span-2":""}`}><dt className="shrink-0 text-slate-500">{label}</dt><dd className="min-w-0 font-medium">{value}</dd></div>)}</dl>
+   <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 xl:grid-cols-4">{[...preview.metadata,{label:"ข้อมูลล่าสุดเมื่อ",value:when(preview.revision)},{label:"เปิดดูเมื่อ",value:when(data.opened)}].map(({label,value,note}:EvaluationPreview["metadata"][number])=><div key={label} className={`flex min-w-0 gap-2 ${typeof value==="string"&&value.length>60?"sm:col-span-2":""}`}><dt className="shrink-0 text-slate-500">{label}</dt><dd className="min-w-0 font-medium">{value}{note&&<span className="block font-normal text-slate-600">{note}</span>}</dd></div>)}</dl>
    {note&&<p className="text-sm text-slate-600">{note}</p>}
    {preview.export_notice&&<p role="status" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm">{preview.export_notice}</p>}
    <div role="group" aria-label="ส่วนของรายงาน" className="flex flex-wrap gap-2">{([["detail","รายละเอียด"],["summary","สรุปตาม Pipeline"]] as const).map(([key,label])=><button key={key} type="button" aria-pressed={tab===key} className={`button small ${tab===key?"primary":"secondary"}`} onClick={()=>setTab(key)}>{label}</button>)}</div>

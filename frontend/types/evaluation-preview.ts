@@ -8,7 +8,7 @@ export type PreviewTable = {
 export type EvaluationPreview = {
   title: string;
   revision: string;
-  metadata: { label: string; value: string | number }[];
+  metadata: { label: string; value: string | number; note?: string }[];
   exportable: boolean;
   export_notice: string | null;
   detail: PreviewTable;

@@ -1,10 +1,11 @@
 """Confirmed correspondence; raw OCR and detector coordinates remain unchanged."""
-from collections import Counter
 import math
+from collections import Counter
 from statistics import fmean
+
 from app.core.errors import AppError
 from app.db.models import now
-from app.services.spatial_comparison import compare_spatial, detection_boxes
+from app.services.spatial_comparison import compare_spatial, covers_output, detection_boxes
 
 
 def is_full_image(case):
@@ -25,6 +26,8 @@ def save_alignment(case, data):
     source = (case.ground_truth_raw or "").replace("\r\n", "\n").replace("\r", "\n")
     if Counter(r.text for r in data.references) != Counter(source.split("\n")):
         raise AppError("Save the current GT text and order before confirming correspondence", 409)
+    if data.contract_version == 2:
+        return save_alignment_v2(case, data, reference, source)
     result = compare_spatial(case, data)
     geometry_complete = bool(result["geometry_available"]) and all(r.roi for r in data.references)
     if data.text_only and geometry_complete:
@@ -77,14 +80,65 @@ def save_alignment(case, data):
     return snapshot
 
 
+def _clear_evaluations(run):
+    # A changed correspondence requires explicit recalculation, never stale scores.
+    run.document_evaluation = None
+    run.metric_records.clear()
+    for field in run.fields:
+        field.evaluation = None
+        field.confirmed_at = None
+
+
+def save_alignment_v2(case, data, _reference, source):
+    """Evaluation Contract v2 confirmation. Every link is stored with its basis; nothing that is
+    still only a proposal or unresolved can be saved; raw OCR text and GT stay as they are."""
+    result = compare_spatial(case, data.model_copy(update={"confirmed_gt": False}))
+    if not result["complete"]:
+        raise AppError("Confirm or change every proposed or unresolved correspondence before saving", 422)
+    run = next(r for r in case.runs if str(r.id) == str(data.run_id))
+    # Whatever the geometry: the units must be the complete OCR output, never a part of it.
+    if not covers_output(run, result["boxes"]):
+        raise AppError("The correspondence does not cover the complete OCR output", 422)
+    rows = result["rows"]
+    confidence = {}
+    for field in run.fields:
+        for index, box in enumerate((field.diagnostics or {}).get("boxes", [])):
+            value = box.get("confidence") if isinstance(box, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 1:
+                confidence[f"{field.id}:{index}"] = value
+    # fixed_gt is the v1 confirmation marker. A v2 correspondence is not a v1 confirmation: with
+    # False, the release before V3 (which knows only v1) treats it as "not confirmed" instead of
+    # reading v1 keys it does not have or scoring its texts with the v1 rule (docs/rollback-v3.md).
+    snapshot = dict(contract_version=2, references=[r.model_dump() for r in data.references], fixed_gt=False,
+                    text_only=not result["geometry_available"], geometry_available=result["geometry_available"],
+                    prediction_units=result["prediction_units"],
+                    links=result["links"], declared_extra=result["declared_extra"], basis_counts=result["basis_counts"],
+                    units=[{k: row[k] for k in ("kind", "reference_ids", "box_ids", "basis")} for row in rows],
+                    # Scored texts: one line per unit in GT order (merged GT lines joined by a space),
+                    # extra boxes appended. Line i of both texts is unit i; every unit is scored on
+                    # its own and the counts are added (correspondence_scoring).
+                    ground_truth_raw="\n".join(row["ground_truth"] for row in rows if row["kind"] != "extra"),
+                    prediction="\n".join(row["prediction"] for row in rows),
+                    source_ground_truth=source, confirmed_at=now().isoformat(),
+                    line_confidences=[fmean(confidence[b] for b in row["box_ids"])
+                                      if row["box_ids"] and all(b in confidence for b in row["box_ids"]) else None
+                                      for row in rows] if result["geometry_available"] else None)
+    case.full_image_alignment = {**(case.full_image_alignment or {}), str(run.id): snapshot}
+    _clear_evaluations(run)
+    return snapshot
+
+
 def aligned_prediction(case, run, fallback):
     alignment = (getattr(case, "full_image_alignment", None) or {}).get(str(run.id))
     if not alignment or not is_full_image(case):
         return fallback
-    if not alignment.get("fixed_gt"):
+    if not alignment.get("fixed_gt") and alignment.get("contract_version") != 2:
         raise AppError("Confirm Pipeline Field IDs against the fixed GT again before calculating", 409)
     if alignment["source_ground_truth"] != (case.ground_truth_raw or "").replace("\r\n", "\n").replace("\r", "\n"):
         raise AppError("GT changed; confirm the full-image correspondence again or clear it before calculating", 409)
+    if alignment.get("contract_version") == 2 and not covers_output(run, [dict(text=alignment["prediction"])]):
+        # A v2 correspondence stored before the complete-output rule can leave OCR text out.
+        raise AppError("The stored correspondence does not cover the complete OCR output; confirm it again", 409)
     return alignment["prediction"]
 
 
@@ -96,6 +150,7 @@ def aligned_reference(case, run, fallback):
 def initial_references(case, session):
     """Recover the actual GT prefill geometry, never borrow the target DET boxes."""
     from sqlalchemy import select
+
     from app.db.models import OCRJob
     from app.services.global_order import ordered_detection_boxes
     if not is_full_image(case):
@@ -138,6 +193,16 @@ def review_alignments(case, session):
             continue
         boxes = detection_boxes(run)
         stored = (case.full_image_alignment or {}).get(str(run.id))
+        if stored and stored.get("contract_version") == 2:
+            valid = bool(stored.get("references") == refs
+                         and stored.get("source_ground_truth") == "\n".join(r["text"] for r in refs)
+                         and covers_output(run, [dict(text=stored.get("prediction") or "")]))
+            units = stored.get("units") or []
+            checks.append(dict(run_id=str(run.id), pipeline_id=run.pipeline_id, ready=valid,
+                               reason="v2_confirmed" if valid else "stale_alignment", contract_version=2, mismatch=0,
+                               missing=sum(u["kind"] == "missing" for u in units),
+                               extra=sum(u["kind"] == "extra" for u in units), ambiguous=0))
+            continue
         needs_padding = 0 < len(boxes) < len(refs) and all(r["roi"] for r in refs)
         valid = bool(stored and stored.get("fixed_gt") and stored.get("references") == refs
                      and stored.get("source_ground_truth") == "\n".join(r["text"] for r in refs)
@@ -161,5 +226,5 @@ def review_alignments(case, session):
         else:
             ready, reason = True, "matched"
         checks.append(dict(run_id=str(run.id), pipeline_id=run.pipeline_id, ready=ready, reason=reason,
-                           mismatch=mismatch, missing=result["missing"], extra=result["extra"], ambiguous=result["ambiguous"]))
+                           contract_version=1, mismatch=mismatch, missing=result["missing"], extra=result["extra"], ambiguous=result["ambiguous"]))
     return dict(ready=bool(checks) and all(c["ready"] for c in checks), pipelines=checks)

@@ -1,6 +1,7 @@
 """Persist confirmed full-image GT/DET correspondence per run."""
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+
 from alembic import op
 
 revision = "0014_full_image_alignment"

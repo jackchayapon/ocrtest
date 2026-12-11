@@ -92,7 +92,11 @@ class DynamicPipelineInput(InputModel):
             return self
         if self.provider_id is not None:
             raise ValueError("Only external pipelines can select a provider")
-        if self.source == "custom" and any(w not in {"baseline", "thai_ft_v1", "thai_ft_v2"} for w in (self.det_weight, self.rec_weight)):
+        # det_weight/rec_weight select the Gateway variant of an INTEGRATED call only. Separate
+        # DET/REC pipelines take the weight from the selected OCR model rows, so these fields are
+        # neither stored nor used there and must not reject a model registered with a newer weight.
+        if self.execution_mode == "integrated" and self.source == "custom" and any(
+                w not in {"baseline", "thai_ft_v1", "thai_ft_v2"} for w in (self.det_weight, self.rec_weight)):
             raise ValueError("Unsupported custom weight")
         if self.source == "official" and self.execution_mode == "integrated" and not self.paddle_model_defaults:
             if self.det_version is None or self.rec_version is None:

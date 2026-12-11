@@ -74,6 +74,30 @@ def test_registration_serialization_and_snapshot(client, settings, external):
     assert response.json()["pipeline_id"] == value["pipeline_id"] and not response.json()["enabled"]
 
 
+def test_rename_disable_and_identical_definition_keep_the_provider_identity(client, external):
+    created = client.post("/api/pipelines", json=definition())
+    assert created.status_code == 201, created.text
+    original = created.json()
+    pid = original["pipeline_id"]
+    keys = ("source", "execution_mode", "external_provider", "det_model_id", "rec_model_id",
+            "integrated_options", "engine", "endpoint", "request_format", "file_field_name")
+    identity = {key: original[key] for key in keys}
+    assert identity["external_provider"]["provider_id"] == "openthai"
+
+    # What the Settings editor sends for an internal pipeline whose selection was not touched.
+    renamed = client.put(f"/api/pipelines/{pid}", json={"name": "Renamed", "enabled": False})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Renamed" and renamed.json()["enabled"] is False
+    assert {key: renamed.json()[key] for key in keys} == identity
+    assert client.put(f"/api/pipelines/{pid}", json={"endpoint": "https://evil.example/ocr"}).status_code == 422
+
+    # What the external editor sends when the same saved provider stays selected.
+    resubmitted = client.put(f"/api/pipelines/{pid}/definition", json=definition(name="Renamed again"))
+    assert resubmitted.status_code == 200, resubmitted.text
+    assert {key: resubmitted.json()[key] for key in keys} == identity
+    assert "secret" not in renamed.text and "secret" not in resubmitted.text
+
+
 @pytest.mark.parametrize("changes", [dict(provider_id="unknown"), dict(endpoint="https://evil.example/ocr"),
     dict(api_key="public-secret"), dict(source="custom"), dict(execution_mode="rec"),
     dict(det_model_id="00000000-0000-0000-0000-000000000000")])
@@ -201,8 +225,12 @@ def test_failure_isolation_and_registration_change(client, case, external, setti
     from pydantic import SecretStr
     settings.external_ocr_providers = SecretStr(json.dumps({"openthai": {**REGISTRATION, "endpoint": "https://changed.example/ocr"}}))
     previous_calls = len(calls)
-    next_job = submit(client, case, [external_id])
-    assert wait_job(client, next_job["job_id"])["status"] == "failed"
+    # V3.3: an invalid/changed registration makes the provider unavailable, so a NEW job is
+    # rejected at submission instead of being accepted and failing later. No upstream call.
+    rejected = client.post(f"/api/test-cases/{case['id']}/jobs",
+                           json={"pipelines": [external_id], "idempotency_key": "after-registration-change"})
+    assert rejected.status_code == 409, rejected.text
+    assert client.get(f"/api/pipelines/{external_id}").json()["effective_enabled"] is False
     assert len(calls) == previous_calls
 
 

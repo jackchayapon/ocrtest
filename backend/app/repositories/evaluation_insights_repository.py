@@ -123,3 +123,27 @@ class EvaluationInsightsRepository:
             [dict(f) for f in globals_],
             [dict(f) for f in fields],
         )
+
+    def aligned_texts(self, case_id, run_ids):
+        """Prediction and reference of confirmed full-image correspondences, by run id.
+
+        Selects only the two text members of each requested entry; the stored geometry,
+        rows and overrides never leave the database for an insights read.
+        """
+        if not run_ids:
+            return {}
+        columns = []
+        for index, run_id in enumerate(run_ids):
+            entry = TestCase.full_image_alignment[str(run_id)]
+            columns += [
+                entry["prediction"].as_string().label(f"prediction_{index}"),
+                entry["ground_truth_raw"].as_string().label(f"reference_{index}"),
+            ]
+        row = self.session.execute(select(*columns).where(TestCase.id == case_id)).first()
+        if row is None:
+            return {}
+        return {
+            str(run_id): {"prediction": row[2 * index], "ground_truth_raw": row[2 * index + 1]}
+            for index, run_id in enumerate(run_ids)
+            if row[2 * index] is not None and row[2 * index + 1] is not None
+        }

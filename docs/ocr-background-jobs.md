@@ -23,6 +23,22 @@ The existing single Railway service hosts one lifespan-supervised consumer. Post
 
 Each bounded field group persists results and progress atomically. Recovery skips already-persisted `(field, pipeline)` results and reuses original parent run IDs. Failed OCR units are terminal for that job, not blindly retried. In-flight uncommitted units may be inferred again after a crash: external HTTP is **at least once**, committed outputs are deduplicated. This is not an exactly-once upstream guarantee.
 
+### Bounded automatic recovery
+
+A job is executed automatically at most **three times in total**: the initial execution plus two recoveries after a lost lease (`MAX_ATTEMPTS` in `app/services/ocr_jobs.py`). No migration was needed; the existing `ocr_jobs.attempt_count` column is the durable counter.
+
+| Event | Effect on `attempt_count` |
+|---|---|
+| A consumer claims a queued job, or a running job whose lease expired | +1, in the same transaction that assigns the lease |
+| Heartbeat / lease renewal, checkpoint commit, fence check, status poll, result read | none |
+| A claim finds an expired job already at three attempts | none — the job is finalized instead of claimed |
+
+- **Crash recovery.** The first and second lost leases are recovered as before: the next claim resumes the missing units and keeps every committed checkpoint and parent run ID.
+- **Terminal failure.** When the third execution also loses its lease, the next claim sets `status = "failed"`, `error_code = "OCR_JOB_RETRY_EXHAUSTED"`, a fixed bilingual `safe_error_message`, `finished_at`, and clears the lease; parent runs still `running` become `error` / `OCR_JOB_INCOMPLETE`. Committed field results, prefill checkpoints, progress counters and `GET /api/ocr-jobs/{id}/results` are unchanged. The same claim then moves on to the next queued job, so a job that keeps stopping its worker cannot hold the queue or loop forever. A live lease is never interrupted by this rule.
+- **Concurrency.** The check runs inside the existing advisory-locked claim transaction with `FOR UPDATE SKIP LOCKED`; two consumers cannot both count or both finalize the same attempt. A stale owner of an exhausted job fails its lease fence and cannot write.
+- **Manual retry.** There is no automatic or in-place retry of an exhausted job. Running OCR again is an explicit user action that creates a new job with a new idempotency key and a fresh counter; the failed job remains in history. Repeating the *old* idempotency key still returns the finished job.
+- Worker count, concurrency, lease length and heartbeat interval are unchanged.
+
 Task/field/batch defaults remain4/8/4, hard image batch ceiling30, one active job. No unbounded fanout or extra cloud worker/queue service. Existing DET/REC routing, normalization, ordering, perspective crops, ROI, GT association and partial failure parsing remain unchanged.
 
 ## Railway sleep

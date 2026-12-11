@@ -11,6 +11,9 @@ DETAIL_TITLE = "ข้อความจริงและผล OCR ตาม F
 SUMMARY_TITLE = "สรุปผลการประเมิน OCR"
 NOTE = "CER = ข้อผิดพลาดระดับอักขระ; WER = ข้อผิดพลาดระดับคำ; นับเฉพาะส่วนที่ประเมินสำเร็จ"
 NOT_EXPORTABLE = "ข้อความจริงหรือผลประเมินยังไม่พร้อม กรุณายืนยันและโหลดผลใหม่ก่อนส่งออก Excel"
+# 0 = Evaluation Contract v2 scored with the superseded scoring revision 1 (one edit distance over
+# the joined text). It is reported as stored and labelled, never shown as a current v2 score.
+CONTRACT_LABELS = {0: "v2 สูตรเดิม (revision 1) — ต้องคำนวณใหม่", 1: "v1", 2: "v2"}
 UNREADY_STATES = {"outdated", "no_confirmed_gt", "alignment_unavailable"}
 
 # (heading, kind); kind says how to show the value: text, count, percent, flag.
@@ -44,7 +47,12 @@ SUMMARY_COLUMNS = (
     ("Exact Match", "flag"),
     ("Confidence", "percent"),
     ("สถานะ Pipeline", "text"),
+    ("Evaluation Contract", "text"),
 )
+
+
+def contract_label(version):
+    return CONTRACT_LABELS.get(version, f"v{version}")
 
 
 def exportable(report):
@@ -61,11 +69,19 @@ def metadata_before_date(report):
 
 
 def metadata_after_date(report):
-    return [
+    """(label, value) or (label, value, note): the note is the third cell of its row."""
+    versions = report.get("contract_versions") or [1]
+    rows = [
         ("จำนวน Pipeline", len(report["pipelines"])),
-        ("กติกาการประเมิน", report["rules_version"]),
-        ("หมายเหตุ", NOTE),
+        # In the next cell of the rules row, so no existing row moves.
+        ("กติกาการประเมิน", report["rules_version"],
+         "Evaluation Contract " + " และ ".join(contract_label(v) for v in versions)
+         + (" — ผลต่างสัญญากัน ห้ามนำมาเฉลี่ยรวม" if len(versions) > 1 else "")),
     ]
+    if 2 in versions:
+        rows.append(("Evaluation Contract v2", "คะแนนรวม = ผลรวมข้อผิดพลาดของทุกกลุ่ม correspondence ÷ จำนวนอักขระ (หรือคำ) "
+                     "ของ Ground Truth; บรรทัดที่ขาดนับเป็นอ่านขาดหาย ข้อความเกินนับเป็นอ่านเกิน ไม่หักล้างกันข้ามกลุ่ม"))
+    return [*rows, ("หมายเหตุ", NOTE)]
 
 
 def _key(scope):
@@ -125,6 +141,7 @@ def summary_rows(report):
             metrics["exact_match"],
             run["confidence"],
             run["status"],
+            contract_label(run.get("contract_version", 1)),
         ]
 
 
@@ -138,8 +155,8 @@ def preview(report, revision):
     return {
         "title": SHEET_TITLE,
         "revision": revision.isoformat(),
-        "metadata": [{"label": label, "value": value}
-                     for label, value in metadata_before_date(report) + metadata_after_date(report)],
+        "metadata": [dict(zip(("label", "value", "note"), row))
+                     for row in metadata_before_date(report) + metadata_after_date(report)],
         "exportable": ready,
         "export_notice": None if ready else NOT_EXPORTABLE,
         "detail": table(DETAIL_TITLE, DETAIL_COLUMNS, detail_rows(report)),

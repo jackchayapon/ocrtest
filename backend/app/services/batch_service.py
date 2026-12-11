@@ -1,5 +1,6 @@
 from app.core.errors import AppError
 from app.schemas.contracts import TestCaseCreate
+from app.services.pipeline_availability import require_available
 from app.services.test_case_service import TestCaseService
 
 
@@ -17,8 +18,8 @@ class BatchService:
         if any(page > document.page_count for page in data.pages):
             raise AppError("หมายเลขหน้าเกินจำนวนหน้า PDF", 422)
         self.cases.repository.categories(data.category_codes)
-        for pipeline in data.pipelines:
-            self.cases.repository.config(pipeline)
+        configs = [self.cases.repository.config(pipeline) for pipeline in data.pipelines]
+        require_available(self.session, self.cases.settings, configs)
 
     async def run(self, document_id, data):
         self.cases.logs.add("batch_started", document_id=document_id, count=len(data.pages))

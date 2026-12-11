@@ -1,6 +1,13 @@
 from datetime import timezone
 from functools import partial
 
+from app.services.correspondence_scoring import grouped_compare
+from app.services.evaluation_snapshot import (
+    document_texts,
+    field_prediction,
+    run_alignment,
+    scored_pairs,
+)
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
 from app.services.json_response import Deferred, encoded
@@ -9,15 +16,22 @@ from app.services.json_response import Deferred, encoded
 def detailed_runs(runs, *, summary=False):
     """Detailed views of ``runs`` for bounded_json_response only: each run's detail (character
     events, spans, per-line comparisons of every Field) is built while the response is encoded,
-    one run at a time, instead of every run's detail being alive at once. The JSON is
+    one run at a time, instead of every run's detail being alive at once (V3.2). The JSON is
     byte-for-byte what ``[run_json(run, detail=True) for run in runs]`` encodes to."""
     return [Deferred(partial(run_json, run, True, summary=summary)) for run in runs]
 
 
-def field_json(field, detail=False, *, summary=False):
+def field_json(field, detail=False, *, summary=False, alignment=None):
+    """``alignment`` is the run's confirmed full-image correspondence, when one applies."""
     evaluation = field.evaluation
     if detail and evaluation:
-        evaluation = {**evaluation, **compare_field(evaluation.get("prediction", field.ocr_text or ""), field.ground_truth_raw or "")}
+        prediction = field_prediction(evaluation, alignment, field.ocr_text or "")
+        pairs = scored_pairs(evaluation, alignment)
+        # A grouped (v2) evaluation is detailed group by group; its stored totals are the score.
+        evaluation = {**evaluation, **(grouped_compare(pairs) if pairs else
+                                       compare_field(prediction, field.ground_truth_raw or ""))}
+        if evaluation.get("alignment_applied"):
+            evaluation["prediction"] = prediction
     return {"id": field.id, "pipeline_run_id": field.pipeline_run_id,
             "global_field_id": field.global_field_id, "status": field.status,
             "diagnostics": None if summary else field.diagnostics,
@@ -125,21 +139,35 @@ def run_json(record, detail=False, *, summary=False):
         total_field_compute_ms=timing.get("total_field_compute_ms"),
     )
     data["raw_text"] = record.raw_text if record.raw_text is not None else record.final_text
-    if detail and record.document_evaluation:
+    snapshot = record.document_evaluation
+    aligned_document = bool(snapshot and snapshot.get("alignment_applied"))
+    # Stored snapshots carry no text. The confirmed correspondence is consulted only for
+    # evaluations that were scored through it; everything else derives from run and case.
+    alignment = (run_alignment(record.test_case.full_image_alignment, record.id)
+                 if aligned_document or any((f.evaluation or {}).get("alignment_applied") for f in record.fields)
+                 else None)
+    if snapshot and (detail or aligned_document):
         case = record.test_case
-        prediction = record.document_evaluation.get("prediction", canonical_document_text(case.global_fields, record.fields))
-        reference = record.document_evaluation.get("ground_truth_raw", case.ground_truth_raw or "")
-        comparison = compare_field(prediction, reference)
-        # Only reached through detailed_runs (bounded_json_response). The character events and
-        # spans are encoded as soon as they exist, so the per-line comparisons below are built
-        # without them alive.
-        for key in ("events", "spans"):
-            if key in comparison:
-                comparison[key] = encoded(comparison[key])
-        data["document_evaluation"] = {**record.document_evaluation, **comparison,
-            "prediction": prediction, "ground_truth_raw": reference}
+        prediction, reference, confidences = document_texts(
+            snapshot, alignment, lambda: canonical_document_text(case.global_fields, record.fields),
+            case.ground_truth_raw or "")
+        # Aligned text cannot be rebuilt by a client from final_text, so it accompanies the
+        # snapshot in every view; unaligned bulk views stay lean (final_text is the prediction).
+        pairs = scored_pairs(snapshot, alignment)
+        comparison = (grouped_compare(pairs) if pairs else compare_field(prediction, reference)) if detail else {}
+        if detail:
+            # Only reached through detailed_runs (bounded_json_response). The character events and
+            # spans are encoded as soon as they exist, so the per-line comparisons below are built
+            # without them alive (Mismatch: 28.5 MB + 28.5 MB peak per run before V3.2).
+            for key in ("events", "spans"):
+                if key in comparison:
+                    comparison[key] = encoded(comparison[key])
+        data["document_evaluation"] = {
+            **snapshot,
+            **comparison,
+            "prediction": prediction, "ground_truth_raw": reference, "line_confidences": confidences}
         del comparison
-        if "line_evaluations" in record.document_evaluation:
+        if detail and "line_evaluations" in snapshot:
             from app.services.line_evaluation import line_evaluations
             data["document_evaluation"]["line_evaluations"] = encoded(line_evaluations(
                 prediction, reference, detail=True))
@@ -156,7 +184,7 @@ def run_json(record, detail=False, *, summary=False):
         "created_at": timestamp(record.created_at),
         "metrics": metrics.get("final"),
         "raw_metrics": metrics.get("raw"),
-        "fields": [field_json(field, detail, summary=summary) for field in record.fields],
+        "fields": [field_json(field, detail, summary=summary, alignment=alignment) for field in record.fields],
         "field_summary": field_summary(record.fields),
     }
 
@@ -207,9 +235,13 @@ def test_case_json(record, detail=False, *, summary=False):
     }
 
 
-def config_json(record, settings=None):
+def config_json(record, settings=None, provider_states=None):
     from app.services.dynamic_pipeline_service import model_json
+    from app.services.pipeline_availability import states_for, unavailable_reason
     external = record.execution_mode == "external_api"
+    if provider_states is None:
+        provider_states = states_for(record, settings) if external else {}
+    reason = unavailable_reason(record, provider_states)
     keys = (
         "id",
         "pipeline_id",
@@ -231,6 +263,9 @@ def config_json(record, settings=None):
         "integrated_options": None if external else record.integrated_options,
         **({"external_provider": record.integrated_options} if external else {}),
         "source": record.source,
+        # Backend-authoritative availability for NEW OCR execution (pipeline AND provider).
+        "effective_enabled": reason is None,
+        "unavailable_reason": reason,
         "det_model_id": record.det_model_id,
         "rec_model_id": record.rec_model_id,
         "det_model": model_json(record.det_model),

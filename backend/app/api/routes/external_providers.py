@@ -9,7 +9,11 @@ from app.db.models import ExternalProvider
 from app.integrations.external_ocr import ExternalClient
 from app.integrations.model_gateway import GatewayError
 from app.schemas.dynamic_pipelines import DynamicPipelineInput
-from app.schemas.external_providers import ExternalPipelineWrite, ProviderWrite
+from app.schemas.external_providers import (
+    ExternalPipelineWrite,
+    ProviderEnabledWrite,
+    ProviderWrite,
+)
 from app.services.dynamic_pipeline_service import DynamicPipelineService
 from app.services.external_provider_service import (
     ExternalProviderService,
@@ -52,6 +56,12 @@ def create(data: ProviderWrite, request: Request, session: SessionDep):
 def update(provider_id: str, data: ProviderWrite, request: Request, session: SessionDep):
     service = ExternalProviderService(session, request.app.state.settings)
     return service.serialize(service.save(data, provider_id))
+
+
+@router.put("/external-providers/{provider_id}/enabled")
+def set_enabled(provider_id: str, data: ProviderEnabledWrite, request: Request, session: SessionDep):
+    service = ExternalProviderService(session, request.app.state.settings)
+    return service.serialize(service.set_enabled(provider_id, data.enabled, data.revision))
 
 
 @router.delete("/external-providers/{provider_id}", status_code=204)

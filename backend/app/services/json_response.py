@@ -12,7 +12,7 @@ SEND = 64 * 1024
 
 
 class Deferred:
-    """A JSON value that is built only while the response is encoded.
+    """A JSON value that is built only while the response is encoded (V3.2).
 
     A response may hold several large values (the detailed view of each pipeline run). Built
     up front, all of them are alive at once. A Deferred value is built, encoded and dropped one

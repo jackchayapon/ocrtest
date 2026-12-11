@@ -37,8 +37,9 @@ def assert_equivalent(client, cid, data):
 
     labels = [row["label"] for row in seen["metadata"]]
     assert "วันที่ส่งออก" not in labels
-    metadata = [padded([row["label"], row["value"]]) for row in seen["metadata"]]
-    written = [row for row in rows[1:9] if row[0] != "วันที่ส่งออก"]
+    metadata = [padded(list(row.values())) for row in seen["metadata"]]
+    end = len(metadata) + 2  # the title row and the export date
+    written = [row for row in rows[1:end] if row[0] != "วันที่ส่งออก"]
     detail, summary = seen["detail"], seen["summary"]
     expected = [
         padded([seen["title"]]), *metadata,
@@ -47,7 +48,7 @@ def assert_equivalent(client, cid, data):
         padded([]), padded([summary["title"]]), padded([c["label"] for c in summary["columns"]]),
         *map(padded, summary["rows"]),
     ]
-    assert [rows[0], *written, *rows[9:]] == expected
+    assert [rows[0], *written, *rows[end:]] == expected
     for table in (detail, summary):
         assert all(len(row) == len(table["columns"]) for row in table["rows"])
     return seen
