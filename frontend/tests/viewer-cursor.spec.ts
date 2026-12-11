@@ -128,7 +128,7 @@ test("the drawing cursor is black on white and browsers accept it",async({page})
  await layout(page);await drawTool(page);
  const {box}=await view(page),x=box.x+box.width/2,y=box.y+300;await page.mouse.move(x,y);
  const cursor=await cursorAt(page,x,y);
- expect(cursor).toMatch(/^url\("data:image\/svg\+xml,.*"\) 16 16, crosshair$/);
+ expect(cursor).toMatch(/^url\("[^"]*\/cursors\/draw-crosshair\.png"\) 16 16, crosshair$/);
  // Both inks really are in the picture, and the hotspot pixel is visible.
  const ink=await page.evaluate(async url=>{
   const image=new Image();image.src=url;await image.decode();
