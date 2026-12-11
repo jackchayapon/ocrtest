@@ -1,7 +1,17 @@
 from datetime import timezone
+from functools import partial
 
 from app.services.field_service import compare_field, field_summary
 from app.services.global_order import canonical_document_text
+from app.services.json_response import Deferred, encoded
+
+
+def detailed_runs(runs, *, summary=False):
+    """Detailed views of ``runs`` for bounded_json_response only: each run's detail (character
+    events, spans, per-line comparisons of every Field) is built while the response is encoded,
+    one run at a time, instead of every run's detail being alive at once. The JSON is
+    byte-for-byte what ``[run_json(run, detail=True) for run in runs]`` encodes to."""
+    return [Deferred(partial(run_json, run, True, summary=summary)) for run in runs]
 
 
 def field_json(field, detail=False, *, summary=False):
@@ -119,13 +129,20 @@ def run_json(record, detail=False, *, summary=False):
         case = record.test_case
         prediction = record.document_evaluation.get("prediction", canonical_document_text(case.global_fields, record.fields))
         reference = record.document_evaluation.get("ground_truth_raw", case.ground_truth_raw or "")
-        data["document_evaluation"] = {**record.document_evaluation,
-            **compare_field(prediction, reference),
+        comparison = compare_field(prediction, reference)
+        # Only reached through detailed_runs (bounded_json_response). The character events and
+        # spans are encoded as soon as they exist, so the per-line comparisons below are built
+        # without them alive.
+        for key in ("events", "spans"):
+            if key in comparison:
+                comparison[key] = encoded(comparison[key])
+        data["document_evaluation"] = {**record.document_evaluation, **comparison,
             "prediction": prediction, "ground_truth_raw": reference}
+        del comparison
         if "line_evaluations" in record.document_evaluation:
             from app.services.line_evaluation import line_evaluations
-            data["document_evaluation"]["line_evaluations"] = line_evaluations(
-                prediction, reference, detail=True)
+            data["document_evaluation"]["line_evaluations"] = encoded(line_evaluations(
+                prediction, reference, detail=True))
     metrics = {item.text_kind: metrics_json(item) for item in record.metric_records}
     return {
         **data,
@@ -158,6 +175,8 @@ def history_status(record):
 
 
 def test_case_json(record, detail=False, *, summary=False):
+    """``detail=True`` holds Deferred runs (see detailed_runs): send it with bounded_json_response."""
+    active = [run for run in record.runs if not run.archived]
     return {
         "id": record.id,
         "document_id": record.document_id,
@@ -184,7 +203,7 @@ def test_case_json(record, detail=False, *, summary=False):
         "created_at": timestamp(record.created_at),
         "updated_at": timestamp(record.updated_at),
         "categories": [category_json(category) for category in record.categories],
-        "runs": [run_json(run, detail, summary=summary) for run in record.runs if not run.archived],
+        "runs": detailed_runs(active, summary=summary) if detail else [run_json(run, summary=summary) for run in active],
     }
 
 
