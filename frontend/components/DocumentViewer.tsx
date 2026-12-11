@@ -27,6 +27,7 @@ import BoundingBoxLayer from "./BoundingBoxLayer";
 import TestRegionLayer, { EDIT_ACTIVE, EDIT_CANCELLED } from "./TestRegionLayer";
 import {usePreviewSource} from "@/lib/use-preview-source";
 import { touchesOn } from "@/lib/own-touches";
+import { viewerCursor } from "@/lib/viewer-cursor";
 
 // Konva 10 drags shapes with the left and the middle button by default. Only the left button
 // may move or resize a region; the middle button pans the document from anywhere (REQ-01).
@@ -151,6 +152,17 @@ export default function DocumentViewer({
   const showFieldLabels=fieldLabelsVisible??localFieldLabels;
   const showSelectedField = true;
   const [draftRoi, setDraftRoi] = useState<ROI | null>(null);
+  const [panning, setPanning] = useState(false);
+  // The mouse button that started the drawing or pan in progress.
+  const pressButtonRef = useRef(0);
+  // Ends a press without saving anything.
+  const cancelInteraction = useCallback(() => {
+    drawStartRef.current = null;
+    draftRoiRef.current = null;
+    panStartRef.current = null;
+    setDraftRoi(null);
+    setPanning(false);
+  }, []);
   const pointerReadout = useRef<HTMLSpanElement>(null);
   const image = loadedImage?.url === imageUrl ? loadedImage.image : undefined;
   const failed = failedUrl === imageUrl||!!previewSource.error;
@@ -232,10 +244,7 @@ export default function DocumentViewer({
     const nextImage = new window.Image();
     nextImage.onload = () => {
       if (!cancelled) {
-        drawStartRef.current = null;
-        draftRoiRef.current = null;
-        panStartRef.current = null;
-        setDraftRoi(null);
+        cancelInteraction();
         setLoadedImage({ url: imageUrl, image: nextImage });
         setFailedUrl(null);
       }
@@ -249,7 +258,7 @@ export default function DocumentViewer({
       nextImage.onload = null;
       nextImage.onerror = null;
     };
-  }, [imageUrl, previewSource.src]);
+  }, [imageUrl, previewSource.src, cancelInteraction]);
 
   const fitView = useCallback(() => {
     if(onSharedViewChange){onSharedViewChange({scale:fittedView.scale,centerX:width/2,centerY:height/2});return;}
@@ -297,6 +306,22 @@ export default function DocumentViewer({
 
   // The fingers that are on this viewer (a finger resting elsewhere on the page is not counted).
   const ownTouches = (evt: TouchEvent): Touch[] => touchesOn(stageRef.current?.container(), evt);
+  // A press whose release never arrives here (another window took over) must not stay armed.
+  useEffect(() => {
+    window.addEventListener("blur", cancelInteraction);
+    return () => window.removeEventListener("blur", cancelInteraction);
+  }, [cancelInteraction]);
+
+  // Konva writes handle and box cursors straight onto its own elements and clears them when the
+  // pointer leaves the shape. A shape removed from under the pointer by a tool change never sees
+  // that, and its cursor would hide the tool's.
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.container().style.cursor = "";
+    stage.content.style.cursor = "";
+  }, [regionMode, panMode, allowRoi]);
+
   // Stage-relative positions of the first two fingers on the viewer.
   const touchPair = (evt: TouchEvent): [Point, Point] | null => {
     const box = stageRef.current?.container().getBoundingClientRect(), touches = ownTouches(evt);
@@ -319,7 +344,7 @@ export default function DocumentViewer({
       const transformer = node as Konva.Transformer;
       if (transformer.isTransforming()) { transformer.nodes().forEach((n) => n.setAttr(EDIT_CANCELLED, true)); transformer.stopTransform(); }
     });
-    drawStartRef.current = null; draftRoiRef.current = null; panStartRef.current = null; setDraftRoi(null);
+    cancelInteraction();
   };
   useLayoutEffect(() => { pinchHandlers.current = {
     start: (evt) => {
@@ -383,10 +408,11 @@ export default function DocumentViewer({
       // Middle-button drag pans from anywhere, also over Field boxes, and never edits a region.
       event.evt.preventDefault();
       const pointer = stageRef.current?.getPointerPosition();
-      if (pointer && !regionMode) panStartRef.current = { pointer, view };
+      if (pointer && !regionMode) { panStartRef.current = { pointer, view }; pressButtonRef.current = 1; setPanning(true); }
       return;
     }
     if ("button" in event.evt && event.evt.button !== 0) return;
+    pressButtonRef.current = 0;
     const point = getOriginalPoint();
     const pointer = stageRef.current?.getPointerPosition();
     if (!point || !pointer) return;
@@ -408,6 +434,7 @@ export default function DocumentViewer({
       onSelectBox(null);
     } else if (panMode || combinedNavigation && (event.target === event.target.getStage() || event.target.name() === "document-image")) {
       panStartRef.current = { pointer, view };
+      setPanning(true);
       if(combinedNavigation){onSelectBox(null);onClearSelection?.();}
     } else if (
       event.target === event.target.getStage() ||
@@ -418,8 +445,10 @@ export default function DocumentViewer({
     }
   }
 
-  function moveInteraction() {
+  function moveInteraction(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
     if (pinchRef.current) return; // a pinch owns the touch sequence
+    // The button came up where no event reached this page.
+    if ((drawStartRef.current || panStartRef.current) && "buttons" in event.evt && !(event.evt.buttons & (pressButtonRef.current === 1 ? 4 : 1))) cancelInteraction();
     const point = getOriginalPoint();
     const pointer = stageRef.current?.getPointerPosition();
     if (!point || !pointer) return;
@@ -452,7 +481,9 @@ export default function DocumentViewer({
 
   function finishInteraction(event?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
     if (pinchRef.current || (event && "touches" in event.evt && ownTouches(event.evt).length > 0)) return;
-    const finalRoi = draftRoiRef.current;
+    // Releasing another button does not end the press.
+    if (event && "button" in event.evt && event.evt.button !== pressButtonRef.current) return;
+    const finalRoi = regionMode ? draftRoiRef.current : null;
     if (
       drawStartRef.current &&
       finalRoi &&
@@ -463,15 +494,14 @@ export default function DocumentViewer({
       if (!onManualRoi) onRegionModeChange(false);
       setPanMode(false);
     }
-    drawStartRef.current = null;
-    draftRoiRef.current = null;
-    panStartRef.current = null;
-    setDraftRoi(null);
+    cancelInteraction();
   }
 
   const toolClass = (active = false) =>
     `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${active ? "bg-indigo-100 text-indigo-600" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"} disabled:cursor-not-allowed disabled:opacity-35`;
-  const currentRoi = draftRoi ?? roi;
+  // A draft belongs to the drawing tool; leaving the tool drops it.
+  const draft = regionMode ? draftRoi : null;
+  const currentRoi = draft ?? roi;
 
   return (
     <div
@@ -629,9 +659,10 @@ export default function DocumentViewer({
           height: reviewMode ? "clamp(460px, 75dvh, 960px)" : compactReference ? "clamp(320px, 40vh, 520px)" : "clamp(560px, 82dvh, 1080px)",
           backgroundImage: "radial-gradient(#cbd5e1 0.7px, transparent 0.7px)",
           backgroundSize: "16px 16px",
-          cursor: regionMode ? "crosshair" : panMode ? "grab" : "default",
+          cursor: viewerCursor({drawing:regionMode,panning,panTool:panMode}),
           touchAction: "none",
         }}
+        onPointerCancel={cancelInteraction}
         tabIndex={0}
         role="group"
         aria-label={t(
@@ -639,10 +670,7 @@ export default function DocumentViewer({
         )}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
-            drawStartRef.current = null;
-            draftRoiRef.current = null;
-            panStartRef.current = null;
-            setDraftRoi(null);
+            cancelInteraction();
             onRegionModeChange(false);
           } else if (event.key === "+" || event.key === "=") {
             event.preventDefault();
@@ -690,9 +718,6 @@ export default function DocumentViewer({
           ref={stageRef}
           width={viewport.width}
           height={viewport.height}
-          style={{
-            cursor: regionMode ? "crosshair" : panMode ? "grab" : "default",
-          }}
           onMouseDown={startInteraction}
           onTouchStart={startInteraction}
           onMouseMove={moveInteraction}
@@ -770,9 +795,9 @@ export default function DocumentViewer({
                     interactive={
                       allowRoi && !regionMode && !panMode
                     }
-                    drawing={Boolean(draftRoi)}
+                    drawing={Boolean(draft)}
                     showLabel={showFieldLabels}
-                    label={globalFields ? (draftRoi ? "New Field" : globalFields.find(f=>f.id===selectedGlobalFieldId)?.label ?? `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)?.field_index ?? "").padStart(2,"0")}`) : draftRoi || roiSource === "manual" ? "Manual ROI" : roiSource === "auto" ? "Auto ROI" : undefined}
+                    label={globalFields ? (draft ? "New Field" : globalFields.find(f=>f.id===selectedGlobalFieldId)?.label ?? `Field ${String(globalFields.find(f=>f.id===selectedGlobalFieldId)?.field_index ?? "").padStart(2,"0")}`) : draft || roiSource === "manual" ? "Manual ROI" : roiSource === "auto" ? "Auto ROI" : undefined}
                     onClick={() => {
                       if (selectedGlobalFieldId) onSelectGlobalField?.(selectedGlobalFieldId);
                       // A click can select an overlapping suggestion; dragging still edits the active ROI.
