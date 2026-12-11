@@ -4,7 +4,8 @@
 2. On graceful shutdown, the consumer cancels/awaits owned coroutine work. It does not mark interrupted work completed or immediately release its lease while execution may still unwind.
 3. On process death, PostgreSQL retains the running job/checkpoints. A replacement process waits for the90-second lease to expire, claims transactionally, and resumes missing units. Heartbeat loss cancels the current attempt; SQL fencing prevents stale commits.
 4. A safe retry can repeat uncommitted external calls. Already-checkpointed successful/error fields and their IDs remain unchanged. No duplicate history parent or Metrics row is appended for a resumed job.
-5. A missing source file is not recoverable from database text/geometry. The job fails safely with saved partial results available. Restore/re-upload source files if needed; never manufacture images or labels.
+5. Automatic recovery is bounded: a job runs at most three times in total. After the third lost lease it ends as `failed` with `OCR_JOB_RETRY_EXHAUSTED` and its saved results intact; investigate why the worker keeps stopping (memory, source file, upstream) before starting a new run from the UI. See [bounded automatic recovery](ocr-background-jobs.md#bounded-automatic-recovery).
+6. A missing source file is not recoverable from database text/geometry. The job fails safely with saved partial results available. Restore/re-upload source files if needed; never manufacture images or labels.
 
 ## Migration and rollout
 

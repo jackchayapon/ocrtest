@@ -69,6 +69,11 @@ export const th: Record<string, string> = {
   "Hutch request parameters are fixed for this benchmark: unclip ratio 1.7 · detection threshold 0.25 · box threshold 0.6.": "ค่าทดสอบ Hutch คงที่: unclip ratio 1.7 · detection threshold 0.25 · box threshold 0.6",
   "Mint และ Hutch Crop ส่ง PNG ที่ครอบแล้ว ส่วน Hutch Full รอยืนยันสัญญาการส่งภาพเต็มพร้อม ROI": "Mint และ Hutch Crop ส่ง PNG ที่ครอบแล้ว ส่วน Hutch Full รอยืนยันสัญญาการส่งภาพเต็มพร้อม ROI",
   "Unsaved changes. Save before testing the connection.": "มีการแก้ไขที่ยังไม่บันทึก กรุณาบันทึกก่อนทดสอบการเชื่อมต่อ", "Save your changes before testing": "บันทึกการแก้ไขก่อนทดสอบ", "Test the saved pipeline configuration": "ทดสอบการตั้งค่าที่บันทึกไว้", "Test connection": "ทดสอบการเชื่อมต่อ", "Save changes": "บันทึกการตั้งค่า", "Saved": "บันทึกแล้ว", "Saving…": "กำลังบันทึก…", "Pipeline settings saved.": "บันทึกการตั้งค่าเรียบร้อยแล้ว",
+  "Selected pipeline is disabled": "Pipeline นี้ปิดใช้งานอยู่ เลือก Pipeline อื่นหรือเปิดใช้งานในตั้งค่า Pipeline",
+  "The external provider for this pipeline is disabled": "Provider ภายนอกของ Pipeline นี้ปิดใช้งานอยู่",
+  "The external provider for this pipeline is unavailable": "ไม่พบ Provider ภายนอกของ Pipeline นี้",
+  "Provider settings changed in another session. Reload and try again.": "มีการแก้ไข Provider จากที่อื่น กรุณาโหลดหน้าใหม่แล้วลองอีกครั้ง",
+  "Configure a credential or disable this provider": "ตั้ง API Key ก่อนเปิดใช้งาน Provider นี้",
   "Cannot reach the backend. Check that the API is running and try again.": "ไม่สามารถเชื่อมต่อระบบได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่", "Something went wrong. Please try again.": "เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง", "Invalid input": "ข้อมูลไม่ถูกต้อง", "The end date must be on or after the start date.": "วันที่สิ้นสุดต้องไม่อยู่ก่อนวันที่เริ่มต้น", "The sample document could not be loaded.": "ไม่สามารถเปิดเอกสารตัวอย่างได้", "Connection check failed.": "ไม่สามารถตรวจสอบการเชื่อมต่อได้", "Could not load benchmark results.": "ไม่สามารถโหลดผลเปรียบเทียบได้", "Could not load category analytics.": "ไม่สามารถโหลดผลตามประเภทข้อมูลได้", "Could not load pipeline settings.": "ไม่สามารถโหลดการตั้งค่าได้", "Could not load test history.": "ไม่สามารถโหลดประวัติการทดสอบได้", "Could not load the workspace.": "ไม่สามารถโหลดข้อมูลได้", "Could not save this pipeline.": "ไม่สามารถบันทึกการตั้งค่าได้ กรุณาลองใหม่อีกครั้ง",
 };
 
@@ -106,7 +111,8 @@ export function userError(message: unknown, status?: number): string {
   }
   if (status === 413) return "ไฟล์มีขนาดใหญ่เกินกำหนด";
   if (status === 415) return t("Unsupported file type");
-  if (status === 422) return "ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบข้อมูลที่กรอก";
+  // Keep the server's reason: a bare "invalid input" hides which value must change.
+  if (status === 422) return typeof message === "string" && message.trim() ? `ข้อมูลไม่ถูกต้อง: ${message}` : "ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบข้อมูลที่กรอก";
   return "ไม่สามารถดำเนินการได้ กรุณาลองใหม่อีกครั้ง";
 }
 

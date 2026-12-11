@@ -1,4 +1,4 @@
-import { openLegacyWorkspace } from "./legacy-workspace";
+import { openLegacyWorkspace, uploadedDocumentReady } from "./legacy-workspace";
 import {runAllConfigured} from "./job-results";
 import { expect, test } from "@playwright/test";
 import path from "node:path";
@@ -28,6 +28,7 @@ test("legacy compatibility: Thai multi-page PDF: choose page two, ROI, all confi
   await expect(page.getByTestId("document-viewer")).toBeVisible();
   await expect(page.getByTestId("document-viewer").getByText(t("Loading document…"), { exact: true })).toBeHidden();
   await expect(page.getByTestId("pdf-page-indicator")).toHaveText("หน้า 1 จาก 2");
+  await uploadedDocumentReady(page);
   await page.getByRole("button", { name: "ทั้งเอกสาร / ROI", exact: true }).click();
   await page.getByLabel(t("What should the document say?"), { exact: true }).fill("ข้อความที่ยังไม่บันทึกของหน้าแรก");
   await page.getByRole("button", { name: t("Draw test region"), exact: true }).click();
@@ -42,6 +43,10 @@ test("legacy compatibility: Thai multi-page PDF: choose page two, ROI, all confi
   await page.mouse.move(firstX + 500 * firstScale, firstY + 400 * firstScale, { steps: 8 });
   await page.mouse.up();
   await expect(page.getByAltText(t("Selected test region crop"))).toBeVisible();
+  // The backend renders one image at a time and answers "busy" (429) to a request that
+  // arrives while the crop is still being rendered. The <img> is "visible" before it has
+  // loaded, so wait for its pixels.
+  await expect.poll(() => page.getByAltText(t("Selected test region crop")).evaluate(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0)).toBe(true);
   const pageResponse = page.waitForResponse(response => response.url().includes(`/${document.id}?page_number=2`));
   await page.getByRole("button", { name: t("Next page"), exact: true }).click();
   const selected: Document = await (await pageResponse).json();
@@ -52,6 +57,7 @@ test("legacy compatibility: Thai multi-page PDF: choose page two, ROI, all confi
   await expect(page.getByLabel(t("Next page"))).toBeDisabled();
   await expect(page.getByText(t("Loading document…"), { exact: true })).toBeHidden();
   expect(selected.width).not.toBe(document.width);
+  await expect(page.getByTestId("document-viewer")).toHaveAttribute("aria-busy", "false"); // page two is on the canvas
   await page.getByRole("button", { name: t("Draw test region"), exact: true }).click();
   const viewer = page.getByTestId("document-viewer");
   await viewer.locator(".konvajs-content").scrollIntoViewIfNeeded();
@@ -105,7 +111,7 @@ test("legacy compatibility: Thai multi-page PDF: choose page two, ROI, all confi
   expect(saved.document.image_url).toContain("/pages/2/image");
   const cropResponse = await request.get(`${backend}${saved.document.image_url}`);
   expect(cropResponse.headers()["content-type"]).toContain("image/png");
-  for (const route of ["/matrix", "/analytics/categories"]) {
+  for (const route of ["/matrix", "/matrix?mode=detailed", "/analytics/categories"]) {
     await page.goto(route);
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);

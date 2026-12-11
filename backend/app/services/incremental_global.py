@@ -44,9 +44,9 @@ class IncrementalGlobalJob:
         self.sessions = sessionmaker(cases.repository.session.bind, expire_on_commit=False)
 
     def fence(self, session):
-        from app.services.ocr_jobs import LostLease
+        from app.services.ocr_jobs import RUNNING, LostLease
         matched = session.execute(update(OCRJob).where(
-            OCRJob.id == self.job_id, OCRJob.status == "running",
+            OCRJob.id == self.job_id, OCRJob.status == RUNNING,
             OCRJob.lease_owner == self.owner, OCRJob.lease_expires_at > now(),
         ).values(updated_at=now()).execution_options(synchronize_session=False)).rowcount
         if not matched:

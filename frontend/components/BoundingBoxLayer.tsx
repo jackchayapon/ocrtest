@@ -1,6 +1,8 @@
 "use client";
 import { messages } from "@/lib/i18n/th";
 
+import { useEffect, useRef } from "react";
+import type Konva from "konva";
 import { Group, Line, Rect, Text } from "react-konva";
 import type { ViewerBox } from "@/types";
 
@@ -25,8 +27,16 @@ export default function BoundingBoxLayer({
   // Draw the selected box last so its outline is never hidden by another pipeline.
   const ordered = [...boxes].sort((a, b) => Number(a.id === selectedBoxId) - Number(b.id === selectedBoxId));
 
+  // A box that goes away under the pointer never reports it leaving; do not keep its hand cursor.
+  const layerRef = useRef<Konva.Group>(null);
+  const shown = boxes.map((box) => box.id).join();
+  useEffect(() => {
+    const container = layerRef.current?.getStage()?.container();
+    return () => { if (container) container.style.cursor = ""; };
+  }, [shown]);
+
   return (
-    <Group listening={interactive}>
+    <Group ref={layerRef} listening={interactive}>
       {ordered.map((box) => {
         const [x1, y1, x2, y2] = box.bbox;
         if (![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1) return null;

@@ -20,7 +20,7 @@ Backend names: DATABASE_URL, MODEL_GATEWAY_BASE_URL, MODEL_GATEWAY_API_KEY, MODE
 
 Frontend public name: NEXT_PUBLIC_API_BASE_URL. This is embedded at build time; backend credentials must never be passed to frontend builds. The current features add no environment variables. Use private platform values, never credentials in commands/docs/logs. Gateway token quotes are optional in private dotenv; ordinary tokens can be unquoted with no spaces around `=`.
 
-Retain the persistent uploads volume and writable non-root container ownership. Neon records cannot reconstruct lost originals. Back up database and storage together. Next uses standalone output for Docker/local builds and native packaging on Vercel.
+Uploaded originals live in `STORAGE_PATH` (default `/app/storage/uploads`). **Without a Railway volume on `/app/storage` every deployment or container restart deletes them**; Neon records cannot reconstruct lost originals. Back up database and storage together. See [storage.md](storage.md). Next uses standalone output for Docker/local builds and native packaging on Vercel.
 
 ## Migration procedure
 

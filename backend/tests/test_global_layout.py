@@ -11,6 +11,7 @@ from sqlalchemy.engine import make_url
 
 from alembic import command
 from app.core.config import BACKEND_ROOT
+from tests.migration_support import EXPECTED_HEAD
 from tests.test_benchmark_pipeline import parts
 
 PIPELINES = ["mint", "hutch_crop", "hutch_full", "benchmark", "thai_ft_v2"]
@@ -502,7 +503,7 @@ def test_postgresql_0007_upgrade_preserves_history_and_has_no_drift():
         command.upgrade(cfg, "head")
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0013_external_providers"
+            == EXPECTED_HEAD
         )
         assert connection.execute(
             text("SELECT workflow,ground_truth_raw FROM test_cases")

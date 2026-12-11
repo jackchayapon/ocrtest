@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { useAnalyticsNavigation } from "@/lib/analytics-scope";
+import DebugModeToggle from "@/components/DebugModeToggle";
 import {
   BarChart3,
   BookOpen,
@@ -27,7 +28,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const workflow = pathname.startsWith("/workflow/");
   const section =
     links.find((l) => l.href === pathname)?.label ??
-    (pathname === "/logs" ? "บันทึกระบบ" : workflow ? "ทดสอบ OCR" : detail ? "รายละเอียดชุดทดสอบ" : "ตั้งค่า Pipeline");
+    (pathname === "/logs" ? "บันทึกระบบ" : workflow ? "ทดสอบ OCR" : detail ? "รายละเอียดชุดทดสอบ" : pathname === "/settings/pipelines" ? "ตั้งค่า Pipeline" : pathname === "/analytics/errors" ? "วิเคราะห์ข้อผิดพลาด OCR" : pathname === "/analytics/calibration" ? "ความเชื่อมั่นเทียบความถูกต้อง" : "ไม่พบหน้า");
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -83,6 +84,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         </nav>
         <div className="sidebar-footer">
+          <DebugModeToggle />
           <span className="muted">OCR Evaluation Console</span>
         </div>
       </aside>
@@ -90,11 +92,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="topbar">
           <nav aria-label="ตำแหน่งปัจจุบัน">
             <span className="muted">OCRLab</span>
-            <span className="breadcrumb-slash">/</span>
+            <span className="breadcrumb-slash" aria-hidden="true">/</span>
             {detail && (
               <>
                 <Link href="/history">ประวัติ</Link>
-                <span className="breadcrumb-slash">/</span>
+                <span className="breadcrumb-slash" aria-hidden="true">/</span>
               </>
             )}
             <strong>{section}</strong>

@@ -78,9 +78,12 @@ test("detail excerpts highlight extra characters and a missing space at its gap"
  await page.goto("/history");
  await page.getByRole("button",{name:"ดูข้อผิดพลาด"}).first().click();
  await page.getByRole("button",{name:/ไม้โท: 1/}).click();
- const missing=page.getByText("ข้อความที่ OCR อ่านได้: Fax:[ขาด: ␣]123",{exact:true});
+ // REQ-11: the per-error "ข้อความที่ OCR อ่านได้:" label is said once in the list intro, not per item.
+ const missing=page.getByTestId("field-error-excerpt").filter({hasText:"Fax:[ขาด: ␣]123"});
+ await expect(missing).toHaveText("Fax:[ขาด: ␣]123");
  await expect(missing.locator("mark")).toHaveText("[ขาด: ␣]");
- const extra=page.getByText("ข้อความที่ OCR อ่านได้: 😀www.c[เกิน: ๐]om",{exact:true});
+ const extra=page.getByTestId("field-error-excerpt").filter({hasText:"😀www.c[เกิน: ๐]om"});
+ await expect(extra).toHaveText("😀www.c[เกิน: ๐]om");
  await expect(extra.locator("mark")).toHaveText("[เกิน: ๐]");
  await expect(page.getByTestId("field-error-ground-truth")).toHaveCount(1);
  await expect(page.getByTestId("field-error-ground-truth").locator("mark")).toHaveCount(0);

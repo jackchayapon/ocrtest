@@ -98,6 +98,24 @@ class ExternalProviderService:
             self.session.commit()
         return record
 
+    def set_enabled(self, provider_id, enabled, revision=None):
+        """Toggle availability only. Configuration, credential and every dependent pipeline's
+        own enabled flag are left untouched, so re-enabling restores the previous state."""
+        record = self.session.get(ExternalProvider, provider_id, with_for_update=True)
+        if record is None:
+            raise AppError("Managed external provider not found", 404)
+        if revision is not None and revision != record.revision:
+            raise AppError("Provider settings changed in another session. Reload and try again.", 409)
+        if enabled and (record.config or {}).get("auth_mode", "none") != "none" and not record.encrypted_credential:
+            raise AppError("Configure a credential or disable this provider", 422)
+        if record.enabled != enabled:
+            record.enabled = enabled
+            record.revision += 1
+            record.updated_at = now()
+            self.session.add(record)
+        self.session.commit()
+        return record
+
     def delete(self, provider_id):
         record = self.record(provider_id)
         count = self.session.scalar(select(func.count()).select_from(PipelineConfig).where(

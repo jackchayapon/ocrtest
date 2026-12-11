@@ -22,7 +22,7 @@ for(const width of [1440,390])test(`History bulk visible selection, page retenti
  await page.getByRole("button",{name:"ถัดไป",exact:true}).click();await page.getByLabel("เลือกประวัติ h20",{exact:true}).check();await expect(page.locator("main")).toContainText("เลือกแล้ว 2 รายการ");
  await page.getByRole("button",{name:"ลบ 2 รายการ",exact:true}).click();const dialog=page.getByRole("alertdialog");await expect(dialog).toContainText("เอกสารต้นฉบับและชุดทดสอบหน้าอื่น");await page.keyboard.press("Escape");await expect(dialog).not.toBeVisible();expect(state.deletions).toHaveLength(0);
  await page.getByRole("button",{name:"ลบ 2 รายการ",exact:true}).click();await dialog.getByRole("button",{name:"ยืนยันลบ 2 รายการ",exact:true}).click();await expect.poll(()=>state.deletions.length).toBe(1);expect(state.deletions[0]).toEqual(["h0","h20"]);
- await page.getByLabel("เลือกประวัติที่เห็นในหน้านี้ทั้งหมด").check();await expect(page.locator("main")).toContainText("เลือกแล้ว 20 รายการ");await page.getByLabel("ค้นหาในหน้านี้",{exact:true}).fill("sample");await expect(page.getByRole("button",{name:"ลบ 0 รายการ",exact:true})).toBeDisabled();
+ await page.getByRole("checkbox",{name:"เลือกประวัติที่เห็นในหน้านี้ทั้งหมด"}).check();await expect(page.locator("main")).toContainText("เลือกแล้ว 20 รายการ");await page.getByLabel("ค้นหาในหน้านี้",{exact:true}).fill("sample");await expect(page.getByRole("button",{name:"ลบ 0 รายการ",exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 });
 for(const width of [1440,390])test(`Dataset missing sources, exclusion namespaces and selection limit ${width}`,async({page})=>{

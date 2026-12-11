@@ -1,0 +1,66 @@
+# Isolated resource-gate stack. Synthetic data, mock Gateway, no host ports, internal network only.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: diagnostics
+      POSTGRES_USER: diagnostics
+      POSTGRES_PASSWORD: ${S0R_DB_PASSWORD:?private local password required}
+    networks: [isolated]
+    mem_limit: 256000000
+    cpus: 1
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U diagnostics -d diagnostics"]
+      interval: 2s
+      retries: 30
+  mock:
+    image: ${S0R_TOOL_IMAGE:?}
+    command: [python, -m, uvicorn, mock_gateway:app, --host, 0.0.0.0, --port, '8000', --no-access-log]
+    working_dir: /gateway
+    environment: {PYTHONDONTWRITEBYTECODE: '1'}
+    # Single source of truth: the synthetic gateway already tracked for the staging probes.
+    volumes: ["../../postman/staging/mock_gateway.py:/gateway/mock_gateway.py:ro"]
+    networks: [isolated]
+    mem_limit: 512000000
+    cpus: 1
+  backend:
+    image: ${S0R_IMAGE:?}
+    command: [python, /harness/observe_s0r.py]
+    environment:
+      DATABASE_URL: postgresql+psycopg://diagnostics:${S0R_DB_PASSWORD}@db:5432/diagnostics
+      MODEL_GATEWAY_BASE_URL: http://mock:8000/paddle
+      MODEL_GATEWAY_API_KEY: synthetic-mock-credential-only
+      MODEL_GATEWAY_SERVICE_PREFIXES: '{"det_rec":"/paddle/api/v1","layout":null,"paddle":null,"custom":null}'
+      STORAGE_PATH: /app/storage/uploads
+      CORS_ORIGINS: http://localhost:18080
+      PYTHONPATH: /app
+    volumes:
+      - ./observe_s0r.py:/harness/observe_s0r.py:ro
+      - uploads:/app/storage/uploads
+    depends_on:
+      db: {condition: service_healthy}
+      mock: {condition: service_started}
+    networks: [isolated]
+    mem_limit: 512000000
+    memswap_limit: 512000000
+    cpus: 1
+    restart: 'no'
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=2)"]
+      interval: 2s
+      start_period: 20s
+      retries: 30
+  driver:
+    image: ${S0R_TOOL_IMAGE:?}
+    profiles: [driver]
+    working_dir: /harness
+    environment: {PYTHONDONTWRITEBYTECODE: '1', S0R_BASE: 'http://backend:8000', S0R_MOCK: 'http://mock:8000'}
+    volumes: ["./:/harness:ro", "${S0R_OUT:?}:/out"]
+    networks: [isolated]
+    user: root
+networks:
+  isolated: {internal: true}
+volumes:
+  db-data:
+  uploads:

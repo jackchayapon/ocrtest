@@ -145,7 +145,11 @@ for(const width of [390,1440])test(`comparison scroll, pinned GT, modes and expl
  await expect(modal.getByTestId("expanded-field-result")).toHaveCount(8);
  if(width>=1024){const columns=modal.locator("section.lg\\:sticky").locator("..");const left=await columns.locator(":scope > section").nth(0).boundingBox();const right=await columns.locator(":scope > section").nth(1).boundingBox();expect(Math.abs(left!.width-right!.width)).toBeLessThan(2);}
  await expect(modal.getByTestId("expanded-field-result").first()).toContainText("LineX");
- await expect(modal.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true})).toHaveCount(1);
+ // "Hide other Global frames" was removed on purpose (6b7f798); the dialog offers exactly one
+ // Field-name toggle and always shows every frame.
+ await expect(modal.getByRole("button",{name:"แสดงกรอบ Global ทั้งหมด",exact:true})).toHaveCount(0);
+ await expect(modal.getByRole("button",{name:"แสดงชื่อ Field",exact:true})).toHaveCount(1);
+ await expect(modal.getByTestId("document-viewer")).toHaveAttribute("data-show-all-fields","true");
  await modal.getByRole("button",{name:"Field 01",exact:true}).click();
  await expect(modal.getByTestId("document-viewer")).toHaveAttribute("data-active-field","field-0");
  await expect(modal.getByTestId("document-viewer")).toHaveAttribute("data-highlighted-det-count","2");

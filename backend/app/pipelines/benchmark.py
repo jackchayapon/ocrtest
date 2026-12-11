@@ -139,7 +139,7 @@ class BenchmarkPipelineAdapter(CropInputAdapter):
             # awaiting REC and admitting the next adapter. Routes/order stay unchanged.
             with crop.pixels(self.images) as image:
                 try:
-                    pngs = [self.images.rectify_quad(image, polygon) for polygon in batch]
+                    pngs = self.images.rectify_quads(image, batch)
                 except (ValueError, TypeError, OverflowError):
                     raise invalid("Detection returned an invalid quadrilateral") from None
             self.failure_stage = "recognition_request"

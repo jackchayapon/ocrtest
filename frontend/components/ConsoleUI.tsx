@@ -10,7 +10,7 @@ export function PageHeader({
   back,
 }: {
   title: string;
-  description: string;
+  description?: string;
   actions?: ReactNode;
   back?: { href: string; label: string };
 }) {
@@ -23,7 +23,7 @@ export function PageHeader({
           </Link>
         )}
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
     </header>
@@ -35,16 +35,50 @@ export function EmptyState({
   action,
 }: {
   title: string;
-  description: string;
+  description?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="empty-state console-empty">
       <FileSearch size={28} aria-hidden="true" />
       <h2>{title}</h2>
-      <p>{description}</p>
+      {description && <p>{description}</p>}
       {action}
     </div>
+  );
+}
+/** Initial content loading: placeholder bars shaped like the content, not a spinner. */
+export function Skeleton({ label = "กำลังโหลด…", rows = 3, className = "" }: { label?: string; rows?: number; className?: string }) {
+  return (
+    <div className={`ui-skeleton ${className}`} role="status" aria-busy="true">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, index) => <span key={index} className="ui-skeleton-bar" style={{ width: `${92 - (index % 3) * 18}%` }} />)}
+    </div>
+  );
+}
+/** One banner for error / success / info feedback; errors can offer a retry. */
+export function StatusBanner({ tone, children, onRetry, retryLabel = "ลองใหม่", testId }: {
+  tone: "error" | "success" | "info"; children: ReactNode; onRetry?: () => void; retryLabel?: string; testId?: string;
+}) {
+  const className = tone === "error" ? "error-banner" : tone === "success" ? "success-banner" : "notice-banner";
+  return (
+    <div role={tone === "error" ? "alert" : "status"} className={`${className} ui-banner`} data-testid={testId}>
+      <span>{children}</span>
+      {onRetry && <button type="button" className="button small secondary" onClick={onRetry}>{retryLabel}</button>}
+    </div>
+  );
+}
+/** Accessible ON/OFF switch. `pending` blocks repeated requests and shows progress. */
+export function Toggle({ checked, onChange, label, pending = false, disabled = false, onText = "เปิด", offText = "ปิด" }: {
+  checked: boolean; onChange: (next: boolean) => void; label: string; pending?: boolean; disabled?: boolean; onText?: string; offText?: string;
+}) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} aria-busy={pending || undefined}
+      disabled={disabled || pending} data-pending={pending || undefined} className="ui-switch"
+      onClick={() => onChange(!checked)}>
+      <span className="ui-switch-track" aria-hidden="true"><span className="ui-switch-thumb" /></span>
+      <span className="ui-switch-text">{pending ? "กำลังบันทึก…" : checked ? onText : offText}</span>
+    </button>
   );
 }
 export function LoadingState({ label }: { label: string }) {

@@ -22,6 +22,7 @@ import BulkConfirm from "@/components/BulkConfirm";
 import {useManagedSelection} from "@/lib/bulk-selection";
 import DeleteHistoryButton from "@/components/DeleteHistoryButton";
 import { percent } from "@/components/MatrixTable";
+import { contractLabel, runContract } from "@/lib/evaluation-contract";
 export default function HistoryPage() {
   const router = useRouter();
   const [inspecting,setInspecting]=useState<{record:TestCase;pipeline:string;name:string}|null>(null);
@@ -96,7 +97,6 @@ export default function HistoryPage() {
       </InsightDialog>}
       <PageHeader
         title="ประวัติการทดสอบ"
-        description="ค้นหาเอกสาร เปิดผลล่าสุด และจัดการชุดทดสอบที่บันทึกไว้"
         actions={
           <>
             <Link className="button secondary" href="/matrix">เปรียบเทียบผล</Link>
@@ -180,7 +180,7 @@ export default function HistoryPage() {
         </div>
       )}
       {notice&&<p className="notice-banner" role="status">{notice}</p>}
-      {<section className="panel panel-body flex flex-wrap items-center gap-3" aria-label="จัดการประวัติที่เลือก"><strong>เลือกแล้ว {selection.items.length} รายการ</strong><button className="button secondary" disabled={!selection.items.length} onClick={selection.clear}>ล้างการเลือก</button><BulkConfirm count={selection.items.length} kind="history" onConfirm={async()=>{const r=await bulkDeleteTestCases(selection.items);selection.clear();setNotice(`ลบประวัติ ${r.deleted} รายการแล้ว${r.already_missing?` · ไม่พบแล้ว ${r.already_missing} รายการ`:""}`);setRevision(v=>v+1);}}/></section>}
+      {<section className="panel panel-body flex flex-wrap items-center gap-3" aria-label="จัดการประวัติที่เลือก"><strong>เลือกแล้ว {selection.items.length} รายการ</strong>{/* V-08: the header (with its select-all box) is hidden when rows become cards */}<label className="history-select-page"><input type="checkbox" checked={!!visible.length&&selection.all(visible.map(c=>c.id))} disabled={!visible.length} onChange={()=>selection.page(visible.map(c=>c.id))}/>เลือกประวัติที่เห็นในหน้านี้ทั้งหมด</label><button className="button secondary" disabled={!selection.items.length} onClick={selection.clear}>ล้างการเลือก</button><BulkConfirm count={selection.items.length} kind="history" onConfirm={async()=>{const r=await bulkDeleteTestCases(selection.items);selection.clear();setNotice(`ลบประวัติ ${r.deleted} รายการแล้ว${r.already_missing?` · ไม่พบแล้ว ${r.already_missing} รายการ`:""}`);setRevision(v=>v+1);}}/></section>}
       <p className="filter-note">เลือกได้สูงสุด 200 รายการ รวมทุกหน้า · เปลี่ยนตัวกรองจะล้างการเลือก</p>
       <section className="panel">
         {loading ? (
@@ -190,12 +190,12 @@ export default function HistoryPage() {
           !invalid &&
           (visible.length ? (
             <div
-              className="table-wrap"
+              className="table-wrap history-table-wrap"
               tabIndex={0}
               role="region"
               aria-label="ตารางข้อมูล เลื่อนแนวนอนเพื่อดูคอลัมน์เพิ่มเติม"
             >
-              <table className="data-table" style={{ minWidth: 960 }}>
+              <table className="data-table history-table">
                 <caption className="sr-only">
                   ประวัติการทดสอบและผลล่าสุด เปิดเอกสารเพื่อดูรายละเอียด
                 </caption>
@@ -244,18 +244,18 @@ export default function HistoryPage() {
                             : "มี Ground Truth"}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="วันที่สร้าง">
                         <time dateTime={c.created_at}>
                           {new Date(c.created_at).toLocaleDateString("th-TH", {timeZone:"UTC"})}
                         </time>
                       </td>
-                      <td>
+                      <td data-label="ประเภทเอกสาร">
                         {c.document.document_type_name || "ไม่ระบุประเภท"}
                       </td>
-                      <td>
+                      <td data-label="สถานะ">
                         <CaseStatus record={c} />
                       </td>
-                      <td>
+                      <td data-label="ผลล่าสุดตาม Pipeline">
                         {pipelines.filter(p => c.runs.some(r => r.pipeline_id === p.pipeline_id)).map((p) => {
                           const r = [...c.runs]
                             .reverse()
@@ -274,7 +274,7 @@ export default function HistoryPage() {
                                 ) : r.status === "error" && r.metrics?.cer==null ? (
                                   <span className="text-red-700">ผิดพลาด</span>
                                 ) : (
-                                  <>{r.status==="error"&&<span className="text-amber-800">บาง Field ล้มเหลว · </span>}CER {percent(r.metrics?.cer)}{r.metrics?.cer!=null&&r.metrics.cer>0&&<button type="button" className="ml-2 rounded border border-red-200 px-2 text-red-700 underline" onClick={()=>setInspecting({record:c,pipeline:r.pipeline_id,name:r.pipeline_name})}>ดูข้อผิดพลาด</button>}</>
+                                  <>{r.status==="error"&&<span className="text-amber-800">บาง Field ล้มเหลว · </span>}CER {percent(r.metrics?.cer)}{/* A score that is not v1 says which contract it was calculated under. */}{r.metrics?.cer!=null&&runContract(c,r)!==1&&<span className="ml-1 text-xs text-slate-600" data-testid="history-contract">· Evaluation Contract {contractLabel(runContract(c,r))}</span>}{r.metrics?.cer!=null&&r.metrics.cer>0&&<button type="button" className="ml-2 rounded border border-red-200 px-2 text-red-700 underline" onClick={()=>setInspecting({record:c,pipeline:r.pipeline_id,name:r.pipeline_name})}>ดูข้อผิดพลาด</button>}</>
                                 )}
                               </span>
                             </div>
@@ -304,7 +304,7 @@ export default function HistoryPage() {
                   ? "ไม่พบประวัติตามตัวกรองนี้"
                   : "ยังไม่มีประวัติการทดสอบ"
               }
-              description="ผล OCR และข้อความอ้างอิงที่บันทึกจะปรากฏที่นี่ เพื่อเปิดตรวจและเปรียบเทียบได้ภายหลัง"
+              description="ยังไม่มีชุดทดสอบที่บันทึก"
               action={
                 <Link className="button primary" href="/">
                   เริ่มทดสอบ OCR

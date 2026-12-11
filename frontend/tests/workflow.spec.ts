@@ -1,4 +1,4 @@
-import { openLegacyWorkspace } from "./legacy-workspace";
+import { openLegacyWorkspace, uploadedDocumentReady } from "./legacy-workspace";
 import {runAllConfigured,waitForJobResults} from "./job-results";
 import { t } from "../lib/i18n/th";
 import { expect, test } from "@playwright/test";
@@ -43,6 +43,9 @@ for (const imageFile of [
     await expect(
       viewer.getByText(t("Loading document…"), { exact: true }),
     ).toBeHidden();
+    // The checks above also hold for the record the workspace was opened with. The canvas
+    // only accepts pointer input once the uploaded page image is decoded.
+    await uploadedDocumentReady(page);
     await page
       .getByRole("button", { name: t("Draw test region"), exact: true })
       .click();
@@ -90,7 +93,7 @@ for (const imageFile of [
         page.getByLabel(`เลือก ${name}`, { exact: true }),
       ).toBeVisible();
     }
-    await expect(page.locator('.pipeline-options input:checked')).toHaveCount(3);
+    await expect(page.locator('.pipeline-options input:checked')).toHaveCount(5);
     const responsePromise = runAllConfigured(page);
     const result = await (await responsePromise).json();
     expect(result.runs).toHaveLength(configs.length);
@@ -265,6 +268,7 @@ for (const imageFile of [
     for (const route of [
       "/history",
       "/matrix",
+      "/matrix?mode=detailed",
       "/analytics/categories",
       "/settings/pipelines",
     ]) {
@@ -275,8 +279,8 @@ for (const imageFile of [
         page.getByText("Cannot reach the backend", { exact: false }),
       ).toHaveCount(0);
     }
-    await page.goto("/matrix");
-    const ranking=page.getByRole('table',{name:'All Pipelines',exact:true});
+    await page.goto("/matrix?mode=detailed");
+    const ranking=page.getByRole('table',{name:'Pipeline ทั้งหมด',exact:true});
     for(const config of configs)await expect(ranking.getByRole('row').filter({hasText:config.name})).toHaveCount(1);
     await page.screenshot({
       path: "test-results/matrix-desktop.png",
@@ -332,6 +336,10 @@ test("legacy compatibility: ROI move and resize, selectable Auto ROI, and failur
     viewer.getByText(t("Loading document…"), { exact: true }),
   ).toBeHidden();
   await expect(viewer.getByText(/^พื้นที่ที่เลือก \(ROI\) \(/)).toBeVisible();
+  // The ROI read-out comes from the saved test case and appears before the page image. The
+  // ROI cannot be dragged until that image is on the canvas (observed: a drag 100 ms after
+  // the read-out, 300 ms before the image response, moved nothing).
+  await expect(viewer).toHaveAttribute("aria-busy", "false");
   const point = async (x: number, y: number) => {
     await viewer.locator(".konvajs-content").scrollIntoViewIfNeeded();
     const frame = (await viewer.locator(".konvajs-content").boundingBox())!;
@@ -420,7 +428,7 @@ test("legacy compatibility: ROI move and resize, selectable Auto ROI, and failur
     .getByRole("button", { name: t("Run selected"), exact: true })
     .click();
   const result = await (await pending).json();
-  const enabledConfigs=(await(await request.get(`${backend}/api/pipelines`)).json()).filter((c:{enabled:boolean})=>c.enabled).slice(0,3);
+  const enabledConfigs=(await(await request.get(`${backend}/api/pipelines`)).json()).filter((c:{enabled:boolean})=>c.enabled).slice(0,5);
   expect(result.runs.map((r:PipelineRun)=>r.pipeline_id).sort()).toEqual(enabledConfigs.map((c:{pipeline_id:string})=>c.pipeline_id).sort());
   for (const run of result.runs.filter((r: PipelineRun) => r.pipeline_id !== "hutch_full")) {
     expect(run.roi).toEqual({ x1: finalROI[0], y1: finalROI[1], x2: finalROI[2], y2: finalROI[3] });

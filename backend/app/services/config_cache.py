@@ -7,7 +7,7 @@ from time import monotonic
 from sqlalchemy import event
 
 from app.db.diagnostics import current_stats
-from app.db.models import Category, DocumentType, OCRModel, PipelineConfig
+from app.db.models import Category, DocumentType, ExternalProvider, OCRModel, PipelineConfig
 
 
 class ConfigCache:
@@ -64,7 +64,8 @@ def install_invalidation(session_factory, cache):
     def changed(session, context):
         keys = session.info.setdefault("changed_catalogs", set())
         for record in session.new | session.dirty | session.deleted:
-            if isinstance(record, (PipelineConfig, OCRModel)):
+            # A provider toggle changes the availability shown in the pipeline catalog.
+            if isinstance(record, (PipelineConfig, OCRModel, ExternalProvider)):
                 keys.update(("pipelines", "models"))
             elif isinstance(record, DocumentType):
                 keys.add("document-types")

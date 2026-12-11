@@ -28,6 +28,8 @@ import PipelineSelector, {
 import PipelineResultCard from "@/components/PipelineResultCard";
 import { PageHeader, CaseStatus } from "@/components/ConsoleUI";
 import CropDebugPanel from "@/components/CropDebugPanel";
+import { SourceMissingNotice } from "@/components/OCRJobRunner";
+import { withKnownSource } from "@/lib/source-available";
 import {
   messages,
   categoryLabel,
@@ -50,6 +52,8 @@ export default function TestingWorkspace({
 }) {
   const [document, setDocument] = useState<Document | null>(null);
   const [testCase, setTestCase] = useState<TestCase | null>(null);
+  // V-09: only a server-confirmed missing source disables OCR; a network error does not.
+  const sourceMissing = testCase?.source_available === false;
   const [roi, setRoi] = useState<ROI | null>(null);
   const [roiSource, setRoiSource] = useState<ROISource>("none");
   const [activeSuggestion, setActiveSuggestion] = useState<string | null>(null);
@@ -91,11 +95,11 @@ export default function TestingWorkspace({
         ]);
         if (!active) return;
         setMaxUploadMB(uploadConfig.max_upload_mb);
-        setMaxPipelines(Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??3));
+        setMaxPipelines(Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??api.JOB_CEILING.pipelines));
         setPipelines(configs);
         if (initialTestCaseId) setResultTab(configs[0]?.pipeline_id ?? "all");
         setSelectedPipelines(
-          configs.filter((p) => p.enabled).slice(0, Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??3)).map((p) => p.pipeline_id),
+          configs.filter(api.isAvailable).slice(0, Math.min(api.JOB_CEILING.pipelines,uploadConfig.max_job_pipelines??api.JOB_CEILING.pipelines)).map((p) => p.pipeline_id),
         );
         setCategories(tags);
         const params = new URLSearchParams(window.location.search);
@@ -115,6 +119,9 @@ export default function TestingWorkspace({
           setGtTouched(saved.ground_truth_raw !== null);
           setCategoryCodes(saved.categories.map((c) => c.code));
           setRuns(saved.runs);
+          // A-8: a saved single-ROI case without any Field results opens on the whole-document
+          // Ground Truth, where its saved GT is, instead of an empty "run OCR" Field list.
+          if (!saved.runs.some((r) => r.fields?.length)) setGtMode("whole");
         }
       } catch (e) {
         if (active)
@@ -280,6 +287,7 @@ export default function TestingWorkspace({
       if (gtTouched && saved.ground_truth_raw !== groundTruth)
         saved = await api.saveGroundTruth(saved.id, groundTruth);
     }
+    saved = withKnownSource(saved, testCase);
     setTestCase(saved);
     setRuns(saved.runs);
     window.history.replaceState(null, "", `/test/${saved.id}`);
@@ -303,7 +311,7 @@ export default function TestingWorkspace({
         confirmed,
       );
       setGtTouched(true);
-      setTestCase(updated);
+      setTestCase(withKnownSource(updated, testCase));
       setRuns(updated.runs);
       setNotice(
         confirmed
@@ -908,6 +916,7 @@ export default function TestingWorkspace({
           {testMode === "batch" && !detailMode && (
             <div className="run-target" ref={setBatchRunTarget} />
           )}
+          {(testMode === "single" || detailMode) && testCase?.source_available === false && <SourceMissingNotice />}
           {(testMode === "single" || detailMode) && (
             <div className="run-bar">
               <div>
@@ -930,11 +939,11 @@ export default function TestingWorkspace({
                 <button
                   className="button secondary"
                   title={`รองรับไม่เกิน ${maxPipelines} Pipelines ต่อครั้ง หากมีมากกว่านี้ให้ใช้รันที่เลือก`}
-                  disabled={!!busy || (!!roi && roiState !== "confirmed") || !pipelines.some((p) => p.enabled) || pipelines.filter(p => p.enabled).length > maxPipelines}
+                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !pipelines.some(api.isAvailable) || pipelines.filter(api.isAvailable).length > maxPipelines}
                   onClick={() =>
                     run(
                       pipelines
-                        .filter((p) => p.enabled)
+                        .filter(api.isAvailable)
                         .map((p) => p.pipeline_id),
                     )
                   }
@@ -943,7 +952,7 @@ export default function TestingWorkspace({
                 </button>
                 <button
                   className="button primary"
-                  disabled={!!busy || (!!roi && roiState !== "confirmed") || !selectedPipelines.length}
+                  disabled={!!busy || sourceMissing || (!!roi && roiState !== "confirmed") || !selectedPipelines.length}
                   onClick={() => run(selectedPipelines)}
                 >
                   {busy === t("Running pipelines")

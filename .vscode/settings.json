@@ -1,0 +1,26 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.cwd": "${workspaceFolder}/backend",
+  "python.testing.pytestArgs": ["tests"],
+  "python.analysis.extraPaths": ["${workspaceFolder}/backend"],
+  "ruff.configuration": "${workspaceFolder}/backend/pyproject.toml",
+  "eslint.workingDirectories": ["frontend"],
+  "typescript.tsdk": "frontend/node_modules/typescript/lib",
+  // A backend started by hand in this terminal also stays on the local database.
+  // PATH makes every new terminal use backend/.venv even when activation scripts are blocked.
+  "terminal.integrated.env.windows": {
+    "PATH": "${workspaceFolder}\\backend\\.venv\\Scripts;${env:PATH}",
+    "VIRTUAL_ENV": "${workspaceFolder}\\backend\\.venv",
+    "DATABASE_URL": "postgresql+psycopg://ocr:ocr_local_dev@127.0.0.1:54329/ocr_benchmark",
+    "TEST_DATABASE_URL": "postgresql+psycopg://ocr:ocr_local_dev@127.0.0.1:54329/ocrlab_test",
+    "NEXT_PUBLIC_API_BASE_URL": "http://127.0.0.1:8000",
+    "PYTHONUTF8": "1"
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true, "**/.next/**": true, "**/.venv/**": true, "**/.runtime/**": true
+  },
+  "search.exclude": { "**/.next": true, "**/.venv": true, "**/.runtime": true }
+}

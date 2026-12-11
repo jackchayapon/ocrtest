@@ -24,12 +24,13 @@ from app.schemas.contracts import (
 from app.schemas.evaluation_export import ExcelEvaluationSelection
 from app.schemas.spatial_comparison import SpatialComparison
 from app.services.evaluation_insights_service import EvaluationInsightsService
+from app.services.evaluation_snapshot import run_alignment
 from app.services.excel_evaluation_service import ExcelEvaluationService
 from app.services.field_service import FieldService
 from app.services.global_layout_service import GlobalLayoutService
 from app.services.json_response import bounded_json_response
 from app.services.ocr_jobs import ensure_not_running, has_active_jobs
-from app.services.serializers import field_json, run_json, test_case_json
+from app.services.serializers import detailed_runs, field_json, run_json, test_case_json
 from app.services.spatial_comparison import compare_spatial
 
 router = APIRouter(prefix="/test-cases")
@@ -42,7 +43,7 @@ def spatial_comparison(case_id: UUID, data: SpatialComparison, repository: RepoD
 
 @router.put("/{case_id}/full-image-alignment")
 def confirm_alignment(case_id: UUID, data: SpatialComparison, repository: RepoDep):
-    from app.services.full_image_alignment import save_alignment, initial_references
+    from app.services.full_image_alignment import initial_references, save_alignment
     case = repository.test_case(str(case_id), for_update=True)
     ensure_not_running(repository.session, case.id)
     expected = initial_references(case, repository.session)["references"]
@@ -88,9 +89,17 @@ async def bulk_delete(data: BulkCases, service: CaseServiceDep, request: Request
         return service.bulk_delete([str(i) for i in data.test_case_ids])
 
 
+def detail_with_source(record, request):
+    """V-09: a page that opens one test case learns whether its stored source still exists (one
+    local stat), so it can disable OCR that cannot run. Lists never probe storage."""
+    data = test_case_json(record, detail=True)
+    data["source_available"] = bool(record.document) and request.app.state.storage.exists(record.document.storage_key)
+    return bounded_json_response(data)
+
+
 @router.get("/{case_id}/global-fields")
-def global_layout(case_id: UUID, repository: RepoDep):
-    return bounded_json_response(test_case_json(repository.test_case(str(case_id)), detail=True))
+def global_layout(case_id: UUID, repository: RepoDep, request: Request):
+    return detail_with_source(repository.test_case(str(case_id)), request)
 
 
 @router.put("/{case_id}/global-fields")
@@ -134,8 +143,8 @@ def list_test_cases(
 
 
 @router.get("/{case_id}")
-def get_test_case(case_id: UUID, repository: RepoDep):
-    return bounded_json_response(test_case_json(repository.test_case(str(case_id)), detail=True))
+def get_test_case(case_id: UUID, repository: RepoDep, request: Request):
+    return detail_with_source(repository.test_case(str(case_id)), request)
 
 
 @router.put("/{case_id}")
@@ -155,7 +164,10 @@ def update_roi(case_id: UUID, data: ROIUpdate, service: CaseServiceDep):
 
 @router.get("/{case_id}/runs/{run_id}/fields")
 def fields(case_id: UUID, run_id: UUID, session: SessionDep):
-    return [field_json(field, detail=True) for field in FieldService(session).list_fields(str(case_id), str(run_id))]
+    run = FieldService(session).repository.run(str(case_id), str(run_id))
+    aligned = any((field.evaluation or {}).get("alignment_applied") for field in run.fields)
+    alignment = run_alignment(run.test_case.full_image_alignment, run.id) if aligned else None
+    return [field_json(field, detail=True, alignment=alignment) for field in run.fields]
 
 
 @router.post("/{case_id}/runs/{run_id}/fields/{field_id}/check")
@@ -198,7 +210,7 @@ async def delete_test_case(case_id: UUID, service: CaseServiceDep, request: Requ
 def get_results(case_id: UUID, repository: RepoDep):
     return bounded_json_response({
         "test_case_id": str(case_id),
-        "runs": [run_json(run, detail=True) for run in repository.test_case(str(case_id)).runs if not run.archived],
+        "runs": detailed_runs([run for run in repository.test_case(str(case_id)).runs if not run.archived]),
     })
 
 
@@ -229,3 +241,11 @@ def evaluation_excel(case_id: UUID, data: ExcelEvaluationSelection, session: Ses
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="OCRLab_Evaluation.xlsx"',
                  "Cache-Control": "private, no-store"})
+
+
+@router.post("/{case_id}/evaluation-preview")
+def evaluation_preview(case_id: UUID, data: ExcelEvaluationSelection, session: SessionDep):
+    """What evaluation-excel would write for the same selection. Reads only; POST for the selection body."""
+    response = bounded_json_response(ExcelEvaluationService(session).preview(str(case_id), data))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
