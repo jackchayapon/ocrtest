@@ -32,8 +32,9 @@ def assert_equivalent(client, cid, data):
     rows = [[cell.value for cell in row] for row in sheet.iter_rows()]
 
     def padded(values):
-        # The library reads an empty text cell back as None.
-        return [None if v == "" else v for v in values] + [None] * (14 - len(values))
+        # The library reads an empty text cell back as None and writes 16 significant digits.
+        return [None if v == "" else float(f"{v:.16g}") if isinstance(v, float) else v
+                for v in values] + [None] * (14 - len(values))
 
     labels = [row["label"] for row in seen["metadata"]]
     assert "วันที่ส่งออก" not in labels
@@ -205,3 +206,30 @@ def test_leaving_out_excerpts_changes_no_count_score_or_explanation(client, insi
         for scope in run["scopes"]:
             scope["details"] = []
     assert lean == full
+
+
+def test_preview_names_the_contract_of_every_score_as_the_workbook_does(client, document, registered_catalog, settings):
+    """One Pipeline scored by its confirmed correspondence groups (v2), the others by v1."""
+    from tests.test_evaluation_contract_v2_api import _v2
+    from tests.test_full_image_alignment import setup_case
+    root, field, run_id, payload = setup_case(client, document, settings)
+    fid = next(r for r in client.get(root).json()["runs"] if r["id"] == run_id)["fields"][0]["id"]
+    box = [f"{fid}:{i}" for i in range(3)]
+    decision = _v2(payload, [([box[1]], ["gt-0"]), ([box[0]], ["gt-1"])], extra=[box[2]])
+    assert client.put(root + "/full-image-alignment", json=decision).status_code == 200
+    evaluated = client.post(root + "/evaluate", json=dict(mode="auto", global_field_ids=[field["id"]], require_complete_gt=True))
+    assert evaluated.status_code == 200
+    case = evaluated.json()
+    runs = [r for r in case["runs"] if r["document_evaluation"]]
+    target = next(r for r in runs if r["id"] == run_id)
+    data = dict(mode="whole_document", pipeline_ids=[r["pipeline_id"] for r in runs], run_ids=[r["id"] for r in runs],
+                field_ids=[], revision=client.get(root).json()["updated_at"])
+    seen = assert_equivalent(client, case["id"], data)
+    assert seen["summary"]["columns"][-1]["label"] == "Evaluation Contract"
+    contracts = {row[0]: row[-1] for row in seen["summary"]["rows"]}
+    assert contracts == {r["pipeline_name"]: "v2" if r["id"] == run_id else "v1" for r in runs}
+    labels = [row["label"] for row in seen["metadata"]]
+    assert "Evaluation Contract v2" in labels
+    rules = next(row for row in seen["metadata"] if row["label"] == "กติกาการประเมิน")
+    assert rules["note"].startswith("Evaluation Contract v")
+    assert next(row for row in seen["summary"]["rows"] if row[0] == target["pipeline_name"])[1] == 12 / 9
