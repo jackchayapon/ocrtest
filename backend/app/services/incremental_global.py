@@ -4,6 +4,7 @@ The existing (run_id, field_index) unique constraint is the replay key. A fenced
 transaction inserts the result and advances counters atomically. A fresh Session
 per unit releases ORM results/transport evidence before the next Gateway call.
 """
+import asyncio
 import io
 import json
 import time
@@ -24,7 +25,7 @@ from app.services.global_layout_service import (
 )
 from app.services.gt_prefill_service import DETECTION, RECOGNITION, prefill_pipeline, pristine_gt
 from app.services.metrics_service import normalize_text
-from app.services.pipeline_manager import PipelineManager
+from app.services.pipeline_manager import PipelineManager, rec_batch_size
 
 TRACE_KEYS = (
     "input_sha256", "input_width", "input_height", "input_byte_size", "input_format",
@@ -42,16 +43,27 @@ class IncrementalGlobalJob:
         self.case_id = checkpoint.job.test_case_id
         self.configs = checkpoint.configs
         self.sessions = sessionmaker(cases.repository.session.bind, expire_on_commit=False)
+        self.started = set()  # runs whose start time this execution has already checked
 
-    def fence(self, session):
+    def fence(self, session, **values):
+        """Lock the job row and check the lease, in the transaction's first statement. ``values``
+        are written in the same statement (counters, current Field): one round trip, not two."""
         from app.services.ocr_jobs import RUNNING, LostLease
         matched = session.execute(update(OCRJob).where(
             OCRJob.id == self.job_id, OCRJob.status == RUNNING,
             OCRJob.lease_owner == self.owner, OCRJob.lease_expires_at > now(),
-        ).values(updated_at=now()).execution_options(synchronize_session=False)).rowcount
+        ).values(updated_at=now(), **values).execution_options(synchronize_session=False)).rowcount
         if not matched:
             session.rollback()
             raise LostLease()
+
+    def prefill_keys(self):
+        """Field ids that already have a prefill draft, read once (this owner is the only writer)."""
+        with self.sessions() as session:
+            if session.bind.dialect.name == "postgresql":
+                return set(session.scalars(select(func.jsonb_object_keys(OCRJob.prefill_results))
+                                           .where(OCRJob.id == self.job_id)))
+            return set(session.scalar(select(OCRJob.prefill_results).where(OCRJob.id == self.job_id)) or {})
 
     def prefill_entry(self, session, field_id):
         return session.scalar(select(OCRJob.prefill_results[field_id]).where(OCRJob.id == self.job_id))
@@ -105,6 +117,14 @@ class IncrementalGlobalJob:
             session.commit()
             return fields, prefill, run_ids, source
 
+    def stored_units(self, run_id):
+        """field_index -> (global_field_id, status) of results already stored for a run: one read
+        per pipeline instead of one per Field. Texts are not loaded (see existing)."""
+        with self.sessions() as session:
+            return {index: (gid, status) for index, gid, status in session.execute(
+                select(OCRField.field_index, OCRField.global_field_id, OCRField.status)
+                .where(OCRField.pipeline_run_id == run_id))}
+
     def existing(self, run_id, field):
         with self.sessions() as session:
             row = session.execute(select(OCRField.status, OCRField.ocr_text).where(
@@ -114,39 +134,44 @@ class IncrementalGlobalJob:
 
     def mark_current(self, pipeline_id, field_index, run_id):
         with self.sessions() as session:
-            self.fence(session)
-            session.execute(update(OCRJob).where(OCRJob.id == self.job_id).values(
-                current_pipeline_id=pipeline_id, current_field_index=field_index))
-            if run_id:
+            self.fence(session, current_pipeline_id=pipeline_id, current_field_index=field_index)
+            if run_id and run_id not in self.started:
                 prior = session.scalar(select(PipelineRun.raw_response).where(PipelineRun.id == run_id)) or {}
                 if not prior.get("timing", {}).get("started_at"):
                     session.execute(update(PipelineRun).where(PipelineRun.id == run_id).values(
                         raw_response={**prior, "timing": {"started_at": now().isoformat()}}))
             session.commit()
+        if run_id:
+            self.started.add(run_id)
 
     def persist(self, run_id, field, result, *, prefill=False):
         with self.sessions() as session:
-            self.fence(session)
-            if run_id is not None:
-                existing = session.scalar(select(OCRField.id).where(
-                    OCRField.pipeline_run_id == run_id, OCRField.field_index == field.field_index))
-                if existing is None:
-                    diagnostics = {key: getattr(result, key) for key in TRACE_KEYS}
-                    failure = (result.raw_response or {}).get("failure", {})
-                    if result.status != "success":
-                        diagnostics.update(failure_stage=failure.get("stage", "adapter"),
-                                           http_status=failure.get("http_status"))
-                    diagnostics.update(boxes=stored_boxes(result),
-                                       ordering=stored_ordering(result),
-                                       raw_text=result.raw_text if result.raw_text is not None else result.final_text or "")
-                    session.add(OCRField(pipeline_run_id=run_id, global_field_id=field.id,
-                                field_index=field.field_index, geometry={"roi": field.roi},
-                                ocr_text=stored_ocr_text(result), confidence=result.confidence,
-                                status=result.status, diagnostics=diagnostics))
-                    session.flush()
+            failed = int(result.status != "success")
+            if run_id is None:
+                self.fence(session)
+            else:
+                # Lease check, job-row lock and counters in one statement, before the result row is
+                # written (same lock order as before). The (run, field_index) unique key is the
+                # replay guard: a row that is already there is left as it is and the count undone.
+                self.fence(session, completed_units=OCRJob.completed_units + 1,
+                           failed_units=OCRJob.failed_units + failed)
+                diagnostics = {key: getattr(result, key) for key in TRACE_KEYS}
+                failure = (result.raw_response or {}).get("failure", {})
+                if result.status != "success":
+                    diagnostics.update(failure_stage=failure.get("stage", "adapter"),
+                                       http_status=failure.get("http_status"))
+                diagnostics.update(boxes=stored_boxes(result),
+                                   ordering=stored_ordering(result),
+                                   raw_text=result.raw_text if result.raw_text is not None else result.final_text or "")
+                inserted = session.execute(insert_once(session, dict(
+                    pipeline_run_id=run_id, global_field_id=field.id, field_index=field.field_index,
+                    geometry={"roi": field.roi}, ocr_text=stored_ocr_text(result), confidence=result.confidence,
+                    status=result.status, diagnostics=diagnostics))).first()
+                if inserted is None:
                     session.execute(update(OCRJob).where(OCRJob.id == self.job_id).values(
-                        completed_units=OCRJob.completed_units + 1,
-                        failed_units=OCRJob.failed_units + int(result.status != "success")))
+                        completed_units=OCRJob.completed_units - 1, failed_units=OCRJob.failed_units - failed)
+                        .execution_options(synchronize_session=False))
+                else:
                     # Persist lightweight provenance once, never an expanding ORM
                     # relationship. Timing is finalized from scalar projections.
                     values = {}
@@ -162,7 +187,7 @@ class IncrementalGlobalJob:
                 self.save_prefill(session, field.id, result)
             session.commit()
 
-    def finish_pipeline(self, run_id, elapsed):
+    def finish_pipeline(self, run_id, elapsed, batch=None):
         with self.sessions() as session, io.StringIO() as final, io.StringIO() as raw:
             self.fence(session)
             count = failed = confidences = 0
@@ -202,7 +227,7 @@ class IncrementalGlobalJob:
                 confidence=confidence / confidences if confidences else None,
                 processing_time_ms=elapsed, gateway_duration_ms=duration if has_duration else None,
                 raw_response={**prior, "timing": {**prior.get("timing", {}), "semantics": "wall_clock_v1", "wall_time_ms": elapsed,
-                              "run_wall_time_ms": round((now()-started).total_seconds()*1000),
+                              "rec_batch_size": batch, "run_wall_time_ms": round((now()-started).total_seconds()*1000),
                               "total_field_compute_ms": compute}}))
             job_fields = session.scalar(select(OCRJob.total_fields).where(OCRJob.id == self.job_id))
             completed = session.execute(select(OCRField.pipeline_run_id, func.count()).where(
@@ -238,7 +263,11 @@ class IncrementalGlobalJob:
             session.commit()
 
     async def run(self):
-        fields, prefill, self.run_ids, source = self.initialize()
+        # Database work runs in a worker thread: while it waits on the network the event loop keeps
+        # serving requests. The steps stay strictly sequential, exactly as before.
+        db = asyncio.to_thread
+        fields, prefill, self.run_ids, source = await db(self.initialize)
+        drafted = await db(self.prefill_keys) if prefill else set()
         manager = PipelineManager(self.cases.settings)
         with closing(self.cases.images.open(source)) as image:
             # A large lossless source PNG duplicates the decoded page throughout
@@ -253,32 +282,51 @@ class IncrementalGlobalJob:
             for config in configs:
                 started = time.perf_counter()
                 run_id = self.run_ids.get(config.pipeline_id)
+                stored = await db(self.stored_units, run_id) if run_id else {}
                 for field in fields:
                     is_prefill = prefill is not None and config.pipeline_id == prefill.pipeline_id
                     if run_id:
-                        existing = self.existing(run_id, field)
-                        if existing:
-                            if is_prefill:
-                                with self.sessions() as session:
-                                    if self.prefill_entry(session, field.id) is None:
-                                        self.fence(session)
-                                        self.save_prefill(session, field.id, existing)
-                                        session.commit()
+                        row = stored.get(field.field_index)
+                        if row is not None and row[0] == field.id:
+                            if is_prefill and field.id not in drafted:
+                                await db(self.save_existing_prefill, run_id, field)
                             continue
-                    elif is_prefill:
-                        with self.sessions() as session:
-                            if self.prefill_entry(session, field.id) is not None:
-                                continue
-                    self.mark_current(config.pipeline_id, field.field_index, run_id)
+                    elif is_prefill and field.id in drafted:
+                        continue
+                    await db(self.mark_current, config.pipeline_id, field.field_index, run_id)
                     crop = self.cases.images.canonical_crop(image, field.roi, share_source=True, encoded_source=source)
                     result = (await manager.run([config], image, crop, field.roi, field.source))[0]
-                    self.persist(run_id, field, result, prefill=is_prefill)
+                    await db(self.persist, run_id, field, result, prefill=is_prefill)
                     del result, crop
                 if run_id:
-                    self.finish_pipeline(run_id, round((time.perf_counter()-started)*1000))
+                    await db(self.finish_pipeline, run_id, round((time.perf_counter()-started)*1000),
+                             rec_batch_size(config, self.cases.settings))
         if prefill:
-            self.finish_prefill()
+            await db(self.finish_prefill)
+        await db(self.mark_tested)
+
+    def save_existing_prefill(self, run_id, field):
+        # Replay of a prefill pipeline that is also a selected pipeline: its stored result becomes the draft.
+        existing = self.existing(run_id, field)
+        with self.sessions() as session:
+            if existing is not None and self.prefill_entry(session, field.id) is None:
+                self.fence(session)
+                self.save_prefill(session, field.id, existing)
+                session.commit()
+
+    def mark_tested(self):
         with self.sessions() as session:
             self.fence(session)
             session.execute(update(TestCase).where(TestCase.id == self.case_id).values(status="tested", updated_at=now()))
             session.commit()
+
+
+def insert_once(session, values):
+    """INSERT of one OCR result that does nothing when (run, field_index) is already stored."""
+    if session.bind.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    return (insert(OCRField).values(**values)
+            .on_conflict_do_nothing(index_elements=["pipeline_run_id", "field_index"])
+            .returning(OCRField.id))

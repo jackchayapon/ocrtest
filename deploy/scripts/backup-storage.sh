@@ -3,7 +3,7 @@
 #   sh deploy/scripts/backup-storage.sh <storage_dir> <backup_dir>
 # Restore = extract the archive into an EMPTY folder, then
 #   python3 deploy/scripts/storage_manifest.py verify <that folder>/uploads <backup_dir>/<stamp>.manifest.json
-# The database (Neon) is backed up by Neon itself (point-in-time restore); this covers files only.
+# Files only; the database is backed up by deploy/scripts/backup-db.sh.
 set -eu
 src="${1:?storage folder}"; dest="${2:?backup folder}"
 here=$(cd "$(dirname "$0")" && pwd)

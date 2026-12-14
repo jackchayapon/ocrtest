@@ -153,6 +153,9 @@ def test_guard_bounded_requests_polling_and_release(settings):
     asyncio.run(scenario())
 
 
+DEFAULT_CAPACITY = __import__("types").SimpleNamespace(settings=Settings(_env_file=None))
+
+
 def test_policy_visible(client):
     value = client.get("/api/upload-config").json()
     assert value["max_image_pixels"] == 2_000_000
@@ -173,7 +176,7 @@ def test_new_job_limits_preserve_historical_state():
         RunRequest(pipelines=[f"p{i}" for i in range(6)])
     historical = SimpleNamespace(workflow="global", global_fields=[object()] * 81)
     with pytest.raises(AppError) as error:
-        CaseService.validate_workload(historical, ["p1"])
+        CaseService.validate_workload(DEFAULT_CAPACITY, historical, ["p1"])
     assert error.value.status_code == 413
     assert len(historical.global_fields) == 81
 
@@ -210,13 +213,13 @@ def test_default_pdf_a4_raster_is_explicit_and_bounded():
 def test_product_budget_accepts_eighty_fields_five_pipelines_and_rejects_excess():
     from types import SimpleNamespace
     case = SimpleNamespace(workflow="global", global_fields=[object()] * 80)
-    CaseService.validate_workload(case, ["one", "two", "three", "four", "five"])
+    CaseService.validate_workload(DEFAULT_CAPACITY, case, ["one", "two", "three", "four", "five"])
     with pytest.raises(AppError) as error:
-        CaseService.validate_workload(case, ["one", "two", "three", "four", "five", "six"])
+        CaseService.validate_workload(DEFAULT_CAPACITY, case, ["one", "two", "three", "four", "five", "six"])
     assert error.value.status_code == 413 and "5 Pipelines" in error.value.message
     case.global_fields.append(object())
     with pytest.raises(AppError) as error:
-        CaseService.validate_workload(case, ["one"])
+        CaseService.validate_workload(DEFAULT_CAPACITY, case, ["one"])
     assert error.value.status_code == 413 and "80 Fields" in error.value.message
 
 

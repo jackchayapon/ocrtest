@@ -46,6 +46,9 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
  const pending=useRef(false),callbacks=useRef({onCompleted,onBusy});
  const navigated=useRef<string|null>(null);
  const pendingKeys=useRef(new Map<string,string>());
+ // A job still running when the page opens: its progress sits below the (locked) Pipeline list, so
+ // bring it into view once. A job the user just started is already next to the Run button.
+ const revealOnce=useRef(false),progressRef=useRef<HTMLDivElement>(null);
  const activeId=job&&active(job)?job.job_id:null;
  useEffect(()=>{if(!activeId)return;const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[activeId]);
  useEffect(()=>{callbacks.current={onCompleted,onBusy};},[onCompleted,onBusy]);
@@ -54,7 +57,7 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
   const controller=new AbortController();
   getCaseOCRJob(caseId,controller.signal).then(value=>{
    if(controller.signal.aborted)return;
-   if(value){rememberJob(caseId,value.job_id);setJob(value);}
+   if(value){rememberJob(caseId,value.job_id);revealOnce.current=active(value);setJob(value);}
    setChecking(false);
   }).catch(()=>{if(!controller.signal.aborted){setError("ตรวจสอบงานเดิมไม่ได้ กรุณาลองตรวจสอบอีกครั้งก่อนเริ่มงานใหม่");setChecking(false);}});
   return()=>controller.abort();
@@ -123,6 +126,12 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
    if(e instanceof APIError&&e.status===409)window.dispatchEvent(new Event("ocrlab:pipelines-stale"));}
   finally{pending.current=false;setSubmitting(false);}
  }
+ useEffect(()=>{
+  if(!job||!revealOnce.current||!progressRef.current)return;
+  revealOnce.current=false;
+  const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  progressRef.current.scrollIntoView?.({block:"nearest",behavior:reduce?"auto":"smooth"});
+ },[job]);
  const elapsed=jobElapsedSeconds(job,clock);
  const pipelineIndex=job?.current_pipeline_id?job.pipeline_ids.indexOf(job.current_pipeline_id):-1;
  const ocrDone=!!job&&job.completed_units>=job.total_fields*job.total_pipelines;
@@ -133,7 +142,7 @@ export default function OCRJobRunner({caseId,pipelines,names,onCompleted,onBusy,
   {sourceMissing&&<SourceMissingNotice/>}
   <button aria-busy={busy} className="button primary" disabled={busy||!pipelines.length||sourceMissing} onClick={()=>void start()}>{busy?<><LoaderCircle aria-hidden="true" data-testid="ocr-spinner" className="h-4 w-4 animate-spin"/>{verifying?"กำลังตรวจผลที่บันทึก...":"กำลังรัน OCR..."}</>:job&&!active(job)?"รัน OCR ใหม่ (ประมวลผลซ้ำ)":"Run OCR"}</button>
   {job&&["completed","partial_success"].includes(job.status)&&<button type="button" className="button secondary" disabled={busy} onClick={()=>{navigated.current=null;setVerification(v=>v+1);}}>ตรวจผลอีกครั้ง (ไม่รัน OCR)</button>}
-  {job&&<div role="status" className={`job-progress space-y-2 rounded-[20px] border p-4 sm:p-5 ${tone(state)}`} data-testid="ocr-job-progress" data-job-state={state}>
+  {job&&<div ref={progressRef} role="status" className={`job-progress space-y-2 rounded-[20px] border p-4 sm:p-5 ${tone(state)}`} data-testid="ocr-job-progress" data-job-state={state}>
    <div className="flex flex-wrap items-center justify-between gap-2">
     <p className="font-semibold">{verifying?"กำลังเปิดผลลัพธ์ — ตรวจข้อมูลที่บันทึก":job.status==="queued"?"ส่งงานแล้ว — รอ worker รับงาน":prefill?"กำลังเตรียม Ground Truth — งานทั้งหมดยังไม่เสร็จ":job.status==="running"?ocrDone?"อ่าน OCR ครบแล้ว — กำลังเตรียมขั้นตอนถัดไป":"กำลังประมวลผล OCR":job.status==="completed"?"เสร็จสิ้น — OCR และขั้นตอนเตรียมข้อมูลจบแล้ว":job.status==="partial_success"?"งานเสร็จสิ้นบางส่วน — ตรวจรายละเอียดผลที่บันทึก":job.status==="cancelled"?"งาน OCR ถูกยกเลิก":"งาน OCR ไม่สำเร็จ — ตรวจข้อผิดพลาดก่อนลองใหม่"}</p>
     <span className="job-state-badge" data-testid="ocr-job-state">{STATE_LABEL[state](job)}</span>

@@ -248,21 +248,27 @@ def test_interruption_boundaries_preserve_committed_units(client, document, monk
             raised = True
             raise OperationalError('synthetic lost commit acknowledgement', {}, Exception('synthetic'))
 
-    def flushed(session, *_):
-        if point == 'during_commit' and session.bind is worker.database.engine:
-            if any(isinstance(obj, OCRField) and obj.field_index == 8 for obj in session.new):
-                session.info['interrupt_unit'] = True
+    inserted = []
+
+    def flushed(conn, cursor, statement, parameters, *_):
+        # Unit 8's result row was sent inside the open transaction (ORM flush or INSERT ... ON CONFLICT).
+        if point == 'during_commit' and statement.lstrip().upper().startswith('INSERT INTO OCR_FIELDS'):
+            if not isinstance(parameters, dict):  # positional (SQLite): name them from the column list
+                columns = statement[statement.index('(') + 1:statement.index(')')].replace(' ', '').split(',')
+                parameters = dict(zip(columns, parameters))
+            if parameters.get('field_index') == 8:
+                inserted.append(True)
 
     def commit(session):
         nonlocal raised
-        if session.info.get('interrupt_unit') and not raised:
+        if inserted and not raised:
             raised = True
             raise OperationalError('synthetic commit disconnect', {}, Exception('synthetic'))
         return original_commit(session)
 
-    def finish(engine, run_id, elapsed):
+    def finish(engine, run_id, elapsed, *args):
         nonlocal raised
-        original_finish(engine, run_id, elapsed)
+        original_finish(engine, run_id, elapsed, *args)
         if point == 'between_pipelines' and not raised:
             raised = True
             raise asyncio.CancelledError()
@@ -271,12 +277,12 @@ def test_interruption_boundaries_preserve_committed_units(client, document, monk
     monkeypatch.setattr(IncrementalGlobalJob, 'persist', persist)
     monkeypatch.setattr(IncrementalGlobalJob, 'finish_pipeline', finish)
     monkeypatch.setattr(Session, 'commit', commit)
-    event.listen(Session, 'after_flush', flushed)
+    event.listen(worker.database.engine, 'before_cursor_execute', flushed)
     try:
         with pytest.raises((asyncio.CancelledError, LostLease)):
             asyncio.run(worker.execute(jid))
     finally:
-        event.remove(Session, 'after_flush', flushed)
+        event.remove(worker.database.engine, 'before_cursor_execute', flushed)
     assert raised
     with worker.database.session_factory() as session:
         previous = set(session.scalars(select(OCRField.id)))

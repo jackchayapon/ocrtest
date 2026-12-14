@@ -111,9 +111,16 @@ def test_compact_global_and_requested_detail(client, document, gateway, whole):
         run = s.get(PipelineRun, result["id"])
         assert not run.raw_response or set(run.raw_response) == {"composition", "timing"}
         timing = run.raw_response["timing"]
-        assert set(timing) == {"semantics", "wall_time_ms", "run_wall_time_ms", "total_field_compute_ms"}
+        assert set(timing) == {
+            "semantics",
+            "wall_time_ms",
+            "run_wall_time_ms",
+            "total_field_compute_ms",
+            "rec_batch_size",  # provenance: REC lines per Gateway request (None = not batched)
+        }
         assert timing["semantics"] == "wall_clock_v1"
-        assert all(isinstance(timing[k], int) for k in timing if k != "semantics")
+        assert timing["rec_batch_size"] is None or isinstance(timing["rec_batch_size"], int)
+        assert all(isinstance(timing[k], int) for k in timing if k not in {"semantics", "rec_batch_size"})
         assert "global_fields" not in (run.raw_response or {})
         for f in run.fields:
             assert not {"raw_response", "raw_text", "reading_lines"} & f.diagnostics.keys()

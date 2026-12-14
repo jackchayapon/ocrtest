@@ -27,7 +27,7 @@ from app.services.gt_prefill_service import (
     pristine_gt,
 )
 from app.services.metrics_service import normalize_text
-from app.services.pipeline_manager import PipelineManager
+from app.services.pipeline_manager import PipelineManager, rec_batch_size
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,10 @@ class GlobalLayoutService:
     def layout(self, case_id, data):
         from app.services.ocr_jobs import ensure_not_running
         ensure_not_running(self.session, case_id)
+        limit = self.cases.settings.ocr_job_max_fields
+        if len(data.fields) > limit:
+            # Same status as the request schema's ceiling: a layout the job could not run is refused.
+            raise AppError(f"เลือกได้สูงสุด {limit} Fields", 422)
         case = self.case(case_id)
         if case.layout_locked_at or case.runs:
             raise AppError(
@@ -499,6 +503,7 @@ class GlobalLayoutService:
             if first.tzinfo is None:
                 first = first.replace(tzinfo=timezone.utc)
             run_wall_time_ms = round((now()-first).total_seconds()*1000)
+        batches = {c.pipeline_id: rec_batch_size(c, self.cases.settings) for c in [*configs, *([prefill] if prefill is not None else [])]}
         for parent in parents.values():
             parent.raw_text = "\n".join(raw_parts[parent.pipeline_id])
             parent.final_text = canonical_document_text(case.global_fields, parent.fields)
@@ -519,6 +524,7 @@ class GlobalLayoutService:
                 **(parent.raw_response or {}).get("timing", {}),
                 "semantics": "wall_clock_v1",
                 "wall_time_ms": parent.processing_time_ms,
+                "rec_batch_size": batches.get(parent.pipeline_id),
                 "run_wall_time_ms": run_wall_time_ms,
                 "total_field_compute_ms": total_field_compute_ms,
             }}

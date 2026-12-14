@@ -12,7 +12,7 @@
    ├── /        → frontend:3000  (Next.js standalone, network ภายใน docker เท่านั้น)
    └── /api/*   → backend:8000   (FastAPI/uvicorn 1 process, network ภายใน docker เท่านั้น)
                      │
-                     ├── ออก TCP 5432 → Neon PostgreSQL (ap-southeast-1) — TLS (sslmode=require)
+                     ├── postgres:5432 (PostgreSQL 18, network `db` แบบ internal — ไม่ publish, ไม่มีทางออกนอกเครื่อง)
                      ├── ออก HTTPS 443 → Model Gateway https://websolution.cdgs.co.th
                      └── ออก HTTPS 443 → External OCR Provider ที่ผู้ใช้บันทึกไว้ (เฉพาะ IP สาธารณะ)
 ```
@@ -30,7 +30,7 @@
 | 8080/tcp | `127.0.0.1` (ค่าเริ่มต้นใน compose) | HTTP ภายในเครื่องสำหรับตรวจสอบ/หลัง proxy ของบริษัท | **ไม่** (loopback) |
 | 3000/tcp | network `app` ใน docker | Next.js | **ไม่** — ไม่มี `ports:` |
 | 8000/tcp | network `app` ใน docker | FastAPI | **ไม่** — ไม่มี `ports:` |
-| 5432/tcp | ขาออกเท่านั้น | Neon PostgreSQL | ไม่มี port ขาเข้า — ไม่มี PostgreSQL บน server |
+| 5432/tcp | network `db` ใน docker (`internal: true`) | PostgreSQL 18 ของ stack | **ไม่** — ไม่มี `ports:`; เข้าถึงได้เฉพาะ backend (ผู้ดูแลใช้ `docker compose exec postgres psql`) |
 
 ค่าใน `docker-compose.prod.yml`:
 - `OCRLAB_HTTP_BIND` (ค่าเริ่มต้น `127.0.0.1`) และ `OCRLAB_HTTP_PORT` (ค่าเริ่มต้น `8080`)
@@ -45,13 +45,12 @@
 
 | ปลายทาง | Port | หมายเหตุ |
 |---|---|---|
-| Neon host ใน `DATABASE_URL` (`*.ap-southeast-1.aws.neon.tech`) | 5432 | ต้องผ่าน TLS ห้ามมี proxy ที่ตัด TLS |
 | `websolution.cdgs.co.th` | 443 | Model Gateway (timeout ยาวสุด 600 วินาที ต่อคำขอ) |
 | External OCR Provider ที่ผู้ใช้บันทึก | 443 (ตาม URL) | ระบบปฏิเสธ IP ภายใน/private อยู่แล้ว (SSRF guard) — ถ้า IT บล็อก internet ขาออก Provider ภายนอกจะใช้ไม่ได้ |
 | Docker Hub / registry, PyPI, npm | 443 | เฉพาะตอน `--build` ถ้าบริษัทไม่ให้ออก internet ต้อง build image ที่อื่นแล้วนำเข้า (ดู SERVER_DEPLOYMENT_GUIDE) |
 | NTP, DNS | 123/udp, 53 | เวลาเครื่องต้องตรง (lease ของ job ใช้เวลา DB เป็นหลัก แต่ log/TLS ต้องการเวลาถูก) |
 
-วัด RTT จากเครื่องในไทย (TCP connect, ค่าต่ำสุด/มัธยฐาน): Neon 35.9/42.8 ms, Model Gateway 6.0/6.8 ms ถ้า server อยู่ในเครือข่ายเดียวกับ Gateway จะใกล้ Gateway มากขึ้นกว่า Railway (สิงคโปร์) แต่ไกล Neon เท่าเดิมหรือมากขึ้น ดูผลกระทบใน PERFORMANCE_BENCHMARK.md
+ไม่ต้องเปิดขาออกไป Neon (เครือข่ายบริษัทต่อไม่ได้ และไม่ใช้แล้ว — DB อยู่ในเครื่อง) วัด RTT จริงหลังติดตั้งด้วย `sh deploy/scripts/measure-latency.sh` (ทดสอบบน laptop: PostgreSQL ใน stack `SELECT 1` median 0.2 ms)
 
 ## 4. Reverse proxy (deploy/nginx/ocrlab.conf)
 

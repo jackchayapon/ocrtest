@@ -18,6 +18,13 @@ from app.services.lean_storage import compact_provenance
 from app.services.metrics_service import normalize_text
 
 
+def rec_batch_size(config, settings):
+    """REC images per Gateway request for this pipeline, or None where requests are not batched."""
+    if config.execution_mode in ("det_rec", "rec") and config.source != "official":
+        return settings.ocr_gateway_batch_size
+    return None
+
+
 class PipelineManager:
     def __init__(self, settings):
         self.settings = settings
@@ -67,7 +74,7 @@ class PipelineManager:
                                    status="error", error_code="ADAPTER_NOT_CONFIGURED",
                                    error_message="No adapter is registered for this pipeline", boxes=[], request_id=request_id)
             adapter = adapter_class(config, self.settings)
-            if config.source != "official" and config.execution_mode in ("det_rec", "rec"):
+            if rec_batch_size(config, self.settings):
                 adapter.gateway = BatchingClient(adapter.gateway, self.batches)
             try:
                 result = await adapter.run(

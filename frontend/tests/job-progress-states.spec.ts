@@ -76,3 +76,25 @@ for (const { name, job, badge, sentence } of states) {
     }
   });
 }
+
+test("a job still running when the page opens is brought into view once", async ({ page }) => {
+  // The progress panel sits below the locked Pipeline list (far below the fold on a phone).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await show(page, states.find((s) => s.name === "running")!.job);
+  await expect(page.getByTestId("ocr-job-progress")).toBeInViewport();
+  const settled = await page.evaluate(() => window.scrollY);
+  expect(settled).toBeGreaterThan(0);
+  // Polling updates must not keep pulling the page back.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test("a finished job does not move the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("ocrlab-job:ux-case:opened", "ux-job"));
+  await show(page, states.find((s) => s.name === "failed")!.job);
+  await expect(page.getByTestId("ocr-job-progress")).toHaveAttribute("data-job-state", "failed");
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});

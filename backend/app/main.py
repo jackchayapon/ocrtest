@@ -29,8 +29,22 @@ from app.db.database import Database
 from app.db.diagnostics import ReadStats, current_stats, install_diagnostics, log_stats
 from app.db.seed import seed_database
 from app.services.config_cache import ConfigCache, install_invalidation
+from app.services.metrics_service import request_word_cache
 from app.services.ocr_jobs import JobWorker
 from app.services.storage_service import LocalStorageService
+
+
+class RequestWordCache:
+    """Each HTTP request gets its own Thai tokenization cache, dropped when the response ends."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        with request_word_cache():
+            await self.app(scope, receive, send)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -125,6 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(module.router, prefix="/api")
     # Outermost application middleware also covers sanitized application failures.
     # Railway-generated responses remain outside FastAPI's control.
+    app.add_middleware(RequestWordCache)
     app.add_middleware(WorkloadGuard, lock=app.state.image_lock, settings=settings)
     app.add_middleware(ExternalConfigGuard, settings=settings)
     app.add_middleware(

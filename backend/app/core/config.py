@@ -10,10 +10,19 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 WORKLOAD_LIMITS = dict(max_upload_mb=10, max_image_pixels=2_000_000,
                        max_image_dimension=8000, max_pdf_pages=20,
                        model_gateway_max_response_mb=8, ocr_max_concurrent_tasks=1,
-                       ocr_max_concurrent_fields=1, ocr_gateway_batch_size=1)
+                       ocr_max_concurrent_fields=1, ocr_gateway_batch_size=16)
+# REC line crops of one Field per Gateway request. 16 was measured against the real Gateway:
+# identical text/confidence to 1-per-request, 6x fewer REC requests, 25% less REC time
+# (docs/server/PERFORMANCE_BENCHMARK.md). Fields still run one at a time.
+# Job capacity. The defaults are the released 80 Fields x 5 Pipelines = 400 units. A host with
+# more resources may raise Fields per job with OCR_JOB_MAX_FIELDS (a new name, so a stale
+# MAX_JOB_FIELDS left in an older environment still cannot expand capacity), up to the ceiling
+# that was measured end to end (docs/server/PERFORMANCE_BENCHMARK.md). Above it: startup error.
+# 480 x 5 was only explored: the full Excel/preview of such a case exceeds the report bound.
 MAX_JOB_FIELDS = 80
 MAX_JOB_PIPELINES = 5
 MAX_JOB_UNITS = 400
+JOB_FIELDS_CEILING = 240
 MAX_DETECTION_REGIONS = 128
 MAX_OCR_TEXT_CHARACTERS = 32768
 
@@ -41,8 +50,11 @@ class Settings(BaseSettings):
     model_gateway_max_response_mb: int = Field(default=8, ge=1, le=256)
     ocr_max_concurrent_tasks: int = Field(default=1, ge=1, le=8)
     ocr_max_concurrent_fields: int = Field(default=1, ge=1, le=8)
-    ocr_gateway_batch_size: int = Field(default=1, ge=1, le=30)
+    ocr_gateway_batch_size: int = Field(default=16, ge=1, le=30)
     ocr_jobs_enabled: bool = True
+    ocr_job_max_fields: int = Field(default=MAX_JOB_FIELDS, ge=1, le=JOB_FIELDS_CEILING)
+    # Active (queued + running) jobs accepted at once; the worker still runs one job at a time.
+    ocr_queue_capacity: int = Field(default=5, ge=1, le=20)
     external_ocr_providers: SecretStr = SecretStr("{}")
     external_ocr_development: bool = False
     external_ocr_encryption_keys: SecretStr = SecretStr("")
@@ -59,6 +71,10 @@ class Settings(BaseSettings):
         for name, ceiling in WORKLOAD_LIMITS.items():
             setattr(self, name, min(getattr(self, name), ceiling))
         return self
+
+    @property
+    def max_job_units(self) -> int:
+        return self.ocr_job_max_fields * MAX_JOB_PIPELINES
 
     @property
     def sqlalchemy_url(self) -> str:

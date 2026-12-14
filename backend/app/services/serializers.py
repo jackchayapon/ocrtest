@@ -137,6 +137,8 @@ def run_json(record, detail=False, *, summary=False, rows=list):
     data.update(
         timing_semantics=timing.get("semantics", "legacy_recorded" if not summary else "not_loaded"),
         wall_time_ms=timing.get("wall_time_ms"),
+        # REC images per Gateway request when this run was executed; None = not batched or not recorded (older runs).
+        rec_batch_size=timing.get("rec_batch_size"),
         run_wall_time_ms=timing.get("run_wall_time_ms"),
         total_field_compute_ms=timing.get("total_field_compute_ms"),
     )

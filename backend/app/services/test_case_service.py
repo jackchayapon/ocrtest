@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from sqlalchemy import delete, select
 
-from app.core.config import MAX_JOB_FIELDS, MAX_JOB_PIPELINES
+from app.core.config import MAX_JOB_PIPELINES
 from app.core.errors import AppError
 from app.db.models import Document, Metric, TestCase, new_id, now
 from app.repositories.benchmark_repository import BenchmarkRepository
@@ -316,12 +316,12 @@ class TestCaseService:
             limit += self.settings.max_image_pixels * 4
         return self.storage.read_bounded(document.storage_key, limit)
 
-    @staticmethod
-    def validate_workload(case, pipeline_ids):
+    def validate_workload(self, case, pipeline_ids):
         if len(pipeline_ids) > MAX_JOB_PIPELINES:
             raise AppError(f"เลือกได้สูงสุด {MAX_JOB_PIPELINES} Pipelines", 413)
-        if case.workflow == "global" and len(case.global_fields) > MAX_JOB_FIELDS:
-            raise AppError(f"เลือกได้สูงสุด {MAX_JOB_FIELDS} Fields", 413)
+        limit = self.settings.ocr_job_max_fields
+        if case.workflow == "global" and len(case.global_fields) > limit:
+            raise AppError(f"เลือกได้สูงสุด {limit} Fields", 413)
 
     def page_metadata(self, document_id, page_number=None):
         from app.services.serializers import document_json

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.config import MAX_JOB_FIELDS, MAX_JOB_PIPELINES
+from app.core.config import JOB_FIELDS_CEILING, MAX_JOB_PIPELINES
 
 
 class InputModel(BaseModel):
@@ -61,7 +61,7 @@ class GlobalFieldInput(InputModel):
 
 
 class GlobalLayoutUpdate(InputModel):
-    fields: list[GlobalFieldInput] = Field(max_length=MAX_JOB_FIELDS)
+    fields: list[GlobalFieldInput] = Field(max_length=JOB_FIELDS_CEILING)
     confirmed: bool = False
 
     @model_validator(mode="after")
@@ -82,7 +82,7 @@ class GlobalGroundTruthItem(GlobalGroundTruth):
 
 
 class GlobalGroundTruthBatch(InputModel):
-    fields: list[GlobalGroundTruthItem] = Field(max_length=MAX_JOB_FIELDS)
+    fields: list[GlobalGroundTruthItem] = Field(max_length=JOB_FIELDS_CEILING)
     ground_truth_raw: str = Field(max_length=100000)
     evaluation_mode: Literal["whole_document", "per_field"]
 
@@ -99,7 +99,7 @@ class EvaluationMode(InputModel):
 
 class GlobalEvaluation(EvaluationMode):
     mode: Literal["whole_document", "per_field", "auto"] = "auto"
-    global_field_ids: list[UUID] = Field(default_factory=list, max_length=MAX_JOB_FIELDS)
+    global_field_ids: list[UUID] = Field(default_factory=list, max_length=JOB_FIELDS_CEILING)
     require_complete_gt: bool = False
     require_spatial_review: bool = False
 

@@ -129,7 +129,7 @@
 .comparison-tabs button { flex:1; border:0; background:none; font-size:11px; min-height:44px; border-radius:20px; }
 .comparison-tabs button[aria-selected=true] { background:var(--primary); color:white; }
 .comparison-section-head>.comparison-tabs { min-width:230px; max-width:100%; margin:0; }
-.comparison-section-head>.comparison-tabs button { font-size:12px; font-weight:600; padding:8px 12px; }
+.comparison-section-head>.comparison-tabs button { font-size:12px; font-weight:600; padding:8px 14px; flex:1 0 auto; white-space:nowrap; }
 .comparison-summary { display:grid; gap:18px; min-width:0; }
 .comparison-summary-conclusion { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
 .comparison-summary-conclusion>div { min-width:0; flex:1 1 320px; }

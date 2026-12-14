@@ -216,7 +216,7 @@ def enqueue(cases, case_id, pipeline_ids, key):
     # idempotency matches above remain readable even while the queue is full.
     if session.bind.dialect.name == "postgresql":
         session.execute(text("SELECT pg_advisory_xact_lock(1967472013)"))
-    if session.scalar(select(func.count()).select_from(OCRJob).where(OCRJob.status.in_(ACTIVE))) >= 5:
+    if session.scalar(select(func.count()).select_from(OCRJob).where(OCRJob.status.in_(ACTIVE))) >= cases.settings.ocr_queue_capacity:
         raise AppError("คิว OCR เต็ม กรุณาลองใหม่ภายหลัง / OCR queue full; retry later", 429)
     if case.workflow == "global":
         case.layout_locked_at = now()

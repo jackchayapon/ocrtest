@@ -1,5 +1,5 @@
 ﻿"""Error alignment is a requested read operation, never a persisted event stream."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import chain
 
 from sqlalchemy import select
@@ -20,6 +20,9 @@ class ErrorRepository:
         cases = service.repository.cases(BenchmarkFilters(pipeline=filters.pipeline,
             category=filters.category, document=filters.document), analytics=True, texts=True, test_case_id=filters.test_case_id)
         groups = defaultdict(lambda: {'count': 0, 'cases': {}})
+        # The same (prediction, reference) pair recurs across runs and cases: align and count its
+        # errors once per request (nothing is kept after it).
+        aligned = {}
         for case, run in service.latest(cases, filters.pipeline):
             if filters.test_case_id and case.id != str(filters.test_case_id):
                 continue
@@ -34,12 +37,17 @@ class ErrorRepository:
                 prediction = run.raw_text if filters.text_kind == 'raw' and run.raw_text is not None else run.final_text
                 texts = [(prediction, case.ground_truth_raw)]
             for prediction, truth in texts:
-                for event in chain.from_iterable(error_events(prediction or '', truth or '', levels=(filters.error_level,))):
-                    if event['error_level'] != filters.error_level or (filters.error_type and event['error_type'] != filters.error_type):
-                        continue
-                    key = (run.pipeline_id, event['error_type'], event['ground_truth_unit'], event['ocr_unit'])
-                    g = groups[key]
-                    g['count'] += 1
+                pair = (prediction or '', truth or '')
+                counted = aligned.get(pair)
+                if counted is None:
+                    counted = aligned[pair] = Counter(
+                        (event['error_type'], event['ground_truth_unit'], event['ocr_unit'])
+                        for event in chain.from_iterable(error_events(*pair, levels=(filters.error_level,)))
+                        if event['error_level'] == filters.error_level
+                        and not (filters.error_type and event['error_type'] != filters.error_type))
+                for unit_key, count in counted.items():
+                    g = groups[(run.pipeline_id, *unit_key)]
+                    g['count'] += count
                     g['cases'][case.id] = case
         ordered = sorted(groups, key=lambda k: (-groups[k]['count'], tuple(v or '' for v in k)))
         items = []

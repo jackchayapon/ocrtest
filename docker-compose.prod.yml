@@ -1,7 +1,8 @@
-# OCRLab on one server: nginx -> Next.js (pages) + FastAPI (/api). Database = the existing Neon
-# PostgreSQL (DATABASE_URL); OCR = the existing Model Gateway. Secrets live only in deploy/production.env.
+# OCRLab on one server: nginx -> Next.js (pages) + FastAPI (/api) -> PostgreSQL (this stack);
+# OCR = the existing Model Gateway. Secrets live only in deploy/production.env and deploy/postgres.env.
 #   docker compose -f docker-compose.prod.yml up -d --build
-# Only the proxy publishes a port, on loopback by default (OCRLAB_HTTP_BIND). See docs/server/SERVER_DEPLOYMENT_GUIDE.md.
+# Only the proxy publishes a port, on loopback by default (OCRLAB_HTTP_BIND). PostgreSQL is on an
+# internal network that only the backend joins. See docs/server/SERVER_DEPLOYMENT_GUIDE.md.
 name: ocrlab
 
 x-logging: &logging
@@ -19,7 +20,9 @@ services:
     # One process: it owns the single OCR job consumer. Do not add --workers.
     volumes:
       - ${OCRLAB_STORAGE_DIR:-./storage}:/app/storage
-    networks: [app]
+    networks: [app, db]
+    depends_on:
+      postgres: {condition: service_healthy}
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: ${OCRLAB_BACKEND_MEMORY:-1g}
@@ -31,6 +34,28 @@ services:
       timeout: 6s
       retries: 5
       start_period: 60s
+
+  postgres:
+    # Same major version as the production dump (PostgreSQL 18.7, pg_dump 18.7). Never point this at a
+    # data directory written by another major version (e.g. 17): restore a dump into an empty one.
+    image: postgres:18-alpine
+    env_file: deploy/postgres.env   # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB (never committed)
+    volumes:
+      # PostgreSQL 18 images keep data in /var/lib/postgresql/18/docker (PGDATA) under this mount.
+      - ${OCRLAB_PGDATA_DIR:-./pgdata}:/var/lib/postgresql
+    networks: [db]                  # no published port; only the backend can reach it
+    restart: unless-stopped
+    stop_grace_period: 60s          # let PostgreSQL finish a clean shutdown checkpoint
+    shm_size: 256m
+    mem_limit: ${OCRLAB_DB_MEMORY:-1g}
+    cpus: ${OCRLAB_DB_CPUS:-2}
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
   frontend:
     build:
@@ -73,3 +98,4 @@ services:
 
 networks:
   app: {}
+  db: {internal: true}

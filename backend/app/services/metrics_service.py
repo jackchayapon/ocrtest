@@ -3,6 +3,8 @@ import unicodedata
 from array import array
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
 
 from pythainlp.tokenize import word_tokenize
@@ -23,10 +25,11 @@ def character_text(text: str) -> str:
 
 
 class _WordCache:
-    """Recent Thai tokenizations, by normalized text. newmm over the read-only lexicon is a pure
-    function of the text, so a hit returns exactly what tokenizing again would. The same Ground
-    Truth is tokenized for every run of a case (and several times per comparison); this keeps it
-    to once. Bounded by characters held, not entries, so long documents cannot grow it."""
+    """Thai tokenizations already made in this request, by normalized text. newmm over the
+    read-only lexicon is a pure function of the text, so a hit returns exactly what tokenizing
+    again would. The same Ground Truth is tokenized for every run of a case (and several times per
+    comparison); this keeps it to once. Bounded by characters held, not entries, so long documents
+    cannot grow it."""
 
     def __init__(self, characters):
         self.budget, self.held, self.items, self.lock = characters, 0, OrderedDict(), Lock()
@@ -49,8 +52,18 @@ class _WordCache:
         return list(words)
 
 
-# At most 64k characters of text (texts up to 8k each) and their tokens are held: ~1-2 MB.
-_THAI_WORDS = _WordCache(64 * 1024)
+# Request-owned (see request_word_cache): nothing derived from Ground Truth outlives the request
+# that computed it. At most 64k characters of text (texts up to 8k each) and their tokens: ~1-2 MB.
+_THAI_WORDS: ContextVar[_WordCache | None] = ContextVar("thai_words", default=None)
+
+
+@contextmanager
+def request_word_cache(characters=64 * 1024):
+    token = _THAI_WORDS.set(_WordCache(characters))
+    try:
+        yield
+    finally:
+        _THAI_WORDS.reset(token)
 
 
 def tokenize_words(text: str, thai: bool = True) -> list[str]:
@@ -58,7 +71,10 @@ def tokenize_words(text: str, thai: bool = True) -> list[str]:
     if not text:
         return []
     if thai:
-        return _THAI_WORDS.words(text)
+        cache = _THAI_WORDS.get()
+        if cache is not None:
+            return cache.words(text)
+        return [word for word in word_tokenize(text, engine="newmm", custom_dict=thai_lexicon()) if word.strip()]
     return text.split()
 
 
@@ -122,11 +138,11 @@ def _match_masks(reference: Sequence, prediction: Sequence):
     """
     m, wanted = len(reference), set(prediction)
     if len(wanted) * m <= MATCH_TABLE_BITS:
-        match: dict = {}
+        match = dict.fromkeys(wanted, 0)  # every unit that will be looked up, so no default needed
         for i, unit in enumerate(reference):
-            if unit in wanted:
-                match[unit] = match.get(unit, 0) | (1 << i)
-        return lambda unit: match.get(unit, 0)
+            if unit in match:
+                match[unit] |= 1 << i
+        return match.__getitem__
     positions: dict = {}  # unit -> one position, or a list of positions
     for i, unit in enumerate(reference):
         if unit in wanted:
@@ -211,16 +227,13 @@ def _edit_script(reference: Sequence, prediction: Sequence, ref_offset, pred_off
     error, the positions in the reference and in the prediction, -1 where a unit is missing.
     Ties use the leftmost split, then diagonal, deletion, insertion.
     """
-    prefix = 0
-    while prefix < min(len(reference), len(prediction)) and reference[prefix] == prediction[prefix]:
+    prefix, limit = 0, min(len(reference), len(prediction))
+    while prefix < limit and reference[prefix] == prediction[prefix]:
         prefix += 1
     reference, prediction = reference[prefix:], prediction[prefix:]
     ref_offset, pred_offset = ref_offset + prefix, pred_offset + prefix
-    suffix = 0
-    while (
-        suffix < min(len(reference), len(prediction))
-        and reference[-suffix - 1] == prediction[-suffix - 1]
-    ):
+    suffix, limit = 0, limit - prefix
+    while suffix < limit and reference[-suffix - 1] == prediction[-suffix - 1]:
         suffix += 1
     if suffix:
         reference, prediction = reference[:-suffix], prediction[:-suffix]
@@ -262,7 +275,8 @@ def _edit_script(reference: Sequence, prediction: Sequence, ref_offset, pred_off
     middle = len(reference) // 2
     left = _distance_row(reference[:middle], prediction)
     right = _distance_row(reference[middle:][::-1], prediction[::-1])
-    split = min((left[j] + right[len(prediction) - j], j) for j in range(len(prediction) + 1))[1]
+    costs = [a + b for a, b in zip(left, reversed(right))]  # left[j] + right[len(prediction) - j]
+    split = costs.index(min(costs))  # leftmost minimum
     del left, right
     _edit_script(reference[:middle], prediction[:split], ref_offset, pred_offset, script)
     _edit_script(reference[middle:], prediction[split:], ref_offset + middle, pred_offset + split, script)

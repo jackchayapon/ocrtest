@@ -28,6 +28,7 @@ export default function SafeDebugPanel({ saved, runs }: { saved: TestCase; runs:
         { key: "processing_time_ms", label: "เวลาประมวลผล (ms)", value: run.processing_time_ms },
         { key: "gateway_duration_ms", label: "เวลา Gateway (ms)", value: run.gateway_duration_ms },
         { key: "timing_semantics", label: "ความหมายของเวลา", value: run.timing_semantics },
+        { key: "rec_batch_size", label: "REC ต่อคำขอ Gateway", value: run.rec_batch_size ?? undefined },
         { key: "crop_stage", label: "Crop stage", value: run.crop_stage },
         { key: "fields_success", label: "Field สำเร็จ / ทั้งหมด", value: fields.length ? `${fields.filter((f) => f.status !== "error").length}/${fields.length}` : undefined },
         { key: "alignment_contract", label: "Alignment contract", value: stored ? `v${stored.contract_version ?? 1}` : undefined },

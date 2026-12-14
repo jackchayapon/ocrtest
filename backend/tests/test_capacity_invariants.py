@@ -25,8 +25,10 @@ def test_owner_locked_limits_are_unchanged():
     assert config.MAX_JOB_UNITS == config.MAX_JOB_FIELDS * config.MAX_JOB_PIPELINES
     assert config.WORKLOAD_LIMITS == dict(max_upload_mb=10, max_image_pixels=2_000_000, max_image_dimension=8000,
                                           max_pdf_pages=20, model_gateway_max_response_mb=8, ocr_max_concurrent_tasks=1,
-                                          ocr_max_concurrent_fields=1, ocr_gateway_batch_size=1)
+                                          ocr_max_concurrent_fields=1, ocr_gateway_batch_size=16)
     assert (config.MAX_DETECTION_REGIONS, config.MAX_OCR_TEXT_CHARACTERS) == (128, 32768)
+    defaults = config.Settings(_env_file=None)
+    assert (defaults.ocr_job_max_fields, defaults.max_job_units, defaults.ocr_queue_capacity) == (80, 400, 5)
 
 
 def test_stale_environment_cannot_expand_job_capacity_or_ceilings(monkeypatch):
@@ -38,7 +40,8 @@ def test_stale_environment_cannot_expand_job_capacity_or_ceilings(monkeypatch):
     assert not hasattr(settings, "max_job_fields")
     assert {name: getattr(settings, name) for name in config.WORKLOAD_LIMITS} == config.WORKLOAD_LIMITS
     with pytest.raises(AppError) as error:
-        TestCaseService.validate_workload(SimpleNamespace(workflow="global", global_fields=[object()] * 81), ["a"])
+        TestCaseService.validate_workload(SimpleNamespace(settings=settings),
+                                          SimpleNamespace(workflow="global", global_fields=[object()] * 81), ["a"])
     assert error.value.status_code == 413
 
 
@@ -134,3 +137,43 @@ def test_the_synchronous_endpoint_keeps_its_smaller_budget_and_never_bypasses_th
     assert response.status_code == 409 and "/jobs" in response.json()["detail"]  # 27 units > 24
     assert counts(client, case["id"]) == {"jobs": 0, "runs": 0, "fields": 0}
     assert gateway[1] == []
+
+
+def test_field_capacity_is_raised_only_by_the_explicit_setting_and_never_past_the_measured_ceiling(monkeypatch):
+    from pydantic import ValidationError
+    monkeypatch.setenv("OCR_JOB_MAX_FIELDS", "240")
+    settings = config.Settings(_env_file=None)
+    assert (settings.ocr_job_max_fields, settings.max_job_units) == (240, 1200)
+    for value in (str(config.JOB_FIELDS_CEILING + 1), "0"):
+        monkeypatch.setenv("OCR_JOB_MAX_FIELDS", value)
+        with pytest.raises(ValidationError):  # refuses to start instead of silently clamping
+            config.Settings(_env_file=None)
+    monkeypatch.setenv("OCR_JOB_MAX_FIELDS", str(config.JOB_FIELDS_CEILING))
+    assert config.Settings(_env_file=None).max_job_units == config.JOB_FIELDS_CEILING * 5
+
+
+@pytest.fixture
+def raised(settings):
+    settings.ocr_job_max_fields = 100
+    return settings
+
+
+def test_a_raised_capacity_is_visible_admitted_processed_and_bounded(raised, client, document, gateway):
+    limits = client.get("/api/upload-config").json()
+    assert (limits["max_job_fields"], limits["max_job_pipelines"], limits["max_job_units"]) == (100, 5, 500)
+    over, _, saved = global_case(client, document, 101)
+    assert saved.status_code == 422 and "100 Fields" in saved.json()["detail"]
+    assert client.get(f"/api/test-cases/{over['id']}").json()["global_fields"] == []
+    case, fields, saved = global_case(client, document, 100)
+    assert saved.status_code == 200, saved.text
+    job = submit(client, case, [pipeline(client)])
+    deadline, final = time.monotonic() + 600, None
+    while time.monotonic() < deadline:
+        final = client.get(f"/api/ocr-jobs/{job['job_id']}").json()
+        if final["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.2)
+    assert final["status"] == "completed" and (final["completed_units"], final["failed_units"]) == (100, 0), final
+    run = client.get(f"/api/ocr-jobs/{job['job_id']}/results").json()["runs"][0]
+    assert sorted(f["global_field_id"] for f in run["fields"]) == sorted(f["id"] for f in fields)
+    assert counts(client, case["id"]) == {"jobs": 1, "runs": 1, "fields": 100}
