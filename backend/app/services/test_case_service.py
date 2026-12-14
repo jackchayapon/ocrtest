@@ -334,12 +334,35 @@ class TestCaseService:
         _, width, height = self.page_image(document, selected)
         return document_json(document, selected, (width, height))
 
+    def page_preview(self, document, page_number=None):
+        """PNG of a PDF page exactly as the page image endpoint serves it: read from the page
+        preview cache when it is there, otherwise rendered and added to it. Display paths only
+        (Field crops); OCR execution renders through page_image and never uses the cache."""
+        from app.services.preview_service import PreviewService
+
+        selected = self.page_number(document, page_number)
+        previews = PreviewService(self)
+        target = previews.cache_path(document, selected)
+        if self.storage.exists(document.storage_key):
+            try:
+                return target.read_bytes()
+            except OSError:
+                pass
+        data, _, _ = self.page_image(document, selected)
+        previews.store(target, data)
+        return data
+
     def image_bytes(self, document_id, roi=None, page_number=None):
         document = self.repository.document(document_id)
-        data, width, height = self.page_image(document, page_number)
-        if roi is None:
-            return data
-        self.images.validate_roi(roi, width, height)
+        if roi is not None and document.document_type == "pdf":
+            # A Dataset page crops many Fields of the same page; render it once, not per Field.
+            # crop() validates the ROI against the page size, as validate_roi does below.
+            data = self.page_preview(document, page_number)
+        else:
+            data, width, height = self.page_image(document, page_number)
+            if roi is None:
+                return data
+            self.images.validate_roi(roi, width, height)
         original = self.images.open(data)
         crop = self.images.crop(original, roi)
         try:

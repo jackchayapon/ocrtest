@@ -43,3 +43,7 @@ test-results/
 .docker-local/
 .npm-cache/
 .vercel/
+
+# Server deployment secrets (deploy/production.env.example is the template)
+deploy/*.env
+!deploy/*.env.example

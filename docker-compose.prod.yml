@@ -1,0 +1,75 @@
+# OCRLab on one server: nginx -> Next.js (pages) + FastAPI (/api). Database = the existing Neon
+# PostgreSQL (DATABASE_URL); OCR = the existing Model Gateway. Secrets live only in deploy/production.env.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Only the proxy publishes a port, on loopback by default (OCRLAB_HTTP_BIND). See docs/server/SERVER_DEPLOYMENT_GUIDE.md.
+name: ocrlab
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+
+services:
+  backend:
+    build: ./backend
+    image: ocrlab-backend:${OCRLAB_VERSION:-local}
+    env_file: deploy/production.env
+    environment:
+      STORAGE_MODE: local
+      STORAGE_PATH: /app/storage/uploads
+    # One process: it owns the single OCR job consumer. Do not add --workers.
+    volumes:
+      - ${OCRLAB_STORAGE_DIR:-./storage}:/app/storage
+    networks: [app]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${OCRLAB_BACKEND_MEMORY:-1g}
+    cpus: ${OCRLAB_BACKEND_CPUS:-2}
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 60s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Empty = same origin: the browser calls /api on the address it loaded the pages from.
+        NEXT_PUBLIC_API_BASE_URL: ""
+    image: ocrlab-frontend:${OCRLAB_VERSION:-local}
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: ${OCRLAB_FRONTEND_MEMORY:-512m}
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+
+  proxy:
+    image: nginx:1.29-alpine
+    volumes:
+      - ./deploy/nginx/ocrlab.conf:/etc/nginx/conf.d/default.conf:ro
+      # HTTPS (ocrlab-tls.conf.example): - ${OCRLAB_CERT_DIR}:/etc/nginx/certs:ro
+    ports:
+      - "${OCRLAB_HTTP_BIND:-127.0.0.1}:${OCRLAB_HTTP_PORT:-8080}:80"
+      # HTTPS: - "${OCRLAB_HTTPS_BIND:-0.0.0.0}:${OCRLAB_HTTPS_PORT:-443}:443"
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+
+networks:
+  app: {}

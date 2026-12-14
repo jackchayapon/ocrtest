@@ -40,25 +40,41 @@ class Rows:
         self.items = items
 
 
-def _has_deferred(value):
+def _deferred_containers(value, found):
+    """Add to ``found`` the id of every dict/list/tuple in ``value`` that holds a Deferred or Rows
+    value at any depth, in one pass over ``value``; return whether ``value`` holds one. Rows are
+    not iterated (their items are made while encoding)."""
     if isinstance(value, (Deferred, Rows)):
         return True
     if isinstance(value, dict):
-        return any(_has_deferred(item) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_has_deferred(item) for item in value)
-    return False
+        items = value.values()
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return False
+    held = False
+    for item in items:
+        held = _deferred_containers(item, found) or held
+    if held:
+        found.add(id(value))
+    return held
 
 
-def _pieces(value, encoder):
+def _pieces(value, encoder, found=None):
     """Text chunks and Deferred values of ``value`` in encoding order. Containers that hold no
     Deferred value (and every leaf) are encoded by ``encoder`` itself; the containers walked here
-    are written the way json.JSONEncoder writes them with separators (",", ":")."""
+    are written the way json.JSONEncoder writes them with separators (",", ":").
+
+    ``found`` (see _deferred_containers) is computed once for the whole value, so a deep value is
+    scanned once rather than once per level."""
+    if found is None:
+        found = set()
+        _deferred_containers(value, found)
     if isinstance(value, Deferred):
         yield value
     elif isinstance(value, Rows):
         yield from _row_pieces(value, encoder)
-    elif not _has_deferred(value):
+    elif id(value) not in found:
         yield from encoder.iterencode(value)
     elif isinstance(value, dict):
         yield "{"
@@ -66,24 +82,25 @@ def _pieces(value, encoder):
             if not isinstance(key, str):
                 raise TypeError("A response holding a Deferred value needs string keys on its path")
             yield ("," if index else "") + encoder.encode(key) + ":"
-            yield from _pieces(item, encoder)
+            yield from _pieces(item, encoder, found)
         yield "}"
     else:
         yield "["
         for index, item in enumerate(value):
             if index:
                 yield ","
-            yield from _pieces(item, encoder)
+            yield from _pieces(item, encoder, found)
         yield "]"
 
 
 def _row_pieces(rows, encoder):
     text, pending, separator = [], 0, "["
     for item in rows.items:
-        if _has_deferred(item):
+        found = set()
+        if _deferred_containers(item, found):
             yield "".join(text) + separator
             text, pending = [], 0
-            yield from _pieces(item, encoder)
+            yield from _pieces(item, encoder, found)
         else:
             piece = separator + encoder.encode(item)
             text.append(piece)

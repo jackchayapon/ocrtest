@@ -13,8 +13,8 @@
 | DPI เริ่มต้น PDF ใหม่ | 140; A4 ประมาณ 1157 × 1638 พิกเซล |
 | งาน OCR ที่ประมวลผล | 1 งานต่อ container |
 | งาน queued + running ทั้ง workspace | 5 งาน; เต็มตอบ 429 |
-| Fields / Pipelines ที่เลือกต่อ Job ใหม่ | 80 / 3 |
-| ผลคูณ Fields × Pipelines ต่อ Job | สูงสุด 240; ทำตามลำดับใน Job เดียว ไม่ต้องแบ่งเอง |
+| Fields / Pipelines ที่เลือกต่อ Job ใหม่ | 80 / 5 |
+| ผลคูณ Fields × Pipelines ต่อ Job | สูงสุด 400; ทำตามลำดับใน Job เดียว ไม่ต้องแบ่งเอง |
 | DET regions ต่อ Field | 128; มากกว่านี้ปฏิเสธทั้งผลของ Field/Pipeline นั้น ไม่ตัดบรรทัด |
 | ข้อความ OCR ต่อ Field | 32,768 ตัวอักษร; มากกว่านี้เป็น failure ไม่ตัดข้อความให้ดูเหมือนสำเร็จ |
 | Field / adapter task ที่ทำพร้อมกัน | 1 / 1 |

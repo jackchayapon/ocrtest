@@ -1,7 +1,9 @@
 import re
 import unicodedata
 from array import array
+from collections import OrderedDict
 from collections.abc import Sequence
+from threading import Lock
 
 from pythainlp.tokenize import word_tokenize
 
@@ -20,12 +22,43 @@ def character_text(text: str) -> str:
     return normalize_text(text)
 
 
+class _WordCache:
+    """Recent Thai tokenizations, by normalized text. newmm over the read-only lexicon is a pure
+    function of the text, so a hit returns exactly what tokenizing again would. The same Ground
+    Truth is tokenized for every run of a case (and several times per comparison); this keeps it
+    to once. Bounded by characters held, not entries, so long documents cannot grow it."""
+
+    def __init__(self, characters):
+        self.budget, self.held, self.items, self.lock = characters, 0, OrderedDict(), Lock()
+
+    def words(self, text):
+        with self.lock:
+            hit = self.items.get(text)
+            if hit is not None:
+                self.items.move_to_end(text)
+                return list(hit)
+        words = tuple(word for word in word_tokenize(text, engine="newmm", custom_dict=thai_lexicon()) if word.strip())
+        if len(text) <= self.budget // 8:
+            with self.lock:
+                if text not in self.items:
+                    self.items[text] = words
+                    self.held += len(text)
+                    while self.held > self.budget:
+                        old, _ = self.items.popitem(last=False)
+                        self.held -= len(old)
+        return list(words)
+
+
+# At most 64k characters of text (texts up to 8k each) and their tokens are held: ~1-2 MB.
+_THAI_WORDS = _WordCache(64 * 1024)
+
+
 def tokenize_words(text: str, thai: bool = True) -> list[str]:
     text = normalize_text(text)
     if not text:
         return []
     if thai:
-        return [word for word in word_tokenize(text, engine="newmm", custom_dict=thai_lexicon()) if word.strip()]
+        return _THAI_WORDS.words(text)
     return text.split()
 
 

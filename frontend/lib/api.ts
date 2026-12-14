@@ -2,7 +2,8 @@ import { ReadCoordinator } from "@/lib/read-coordinator";
 import { t, userError } from "@/lib/i18n/th";
 import type { Category, CategoryAnalytics, Document, EvaluationMode, GlobalField, MatrixRow, PipelineConfig, QueryFilters, RunResponse, TestCase, TestCaseInput } from "@/types";
 
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+// Unset: the local backend. Empty: same origin (a reverse proxy serves /api beside the pages).
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean;contract_version?:1|2;links?:import('@/types/spatial-comparison').SpatialLink[];extra_box_ids?:string[]})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
 export const getAlignmentReview=(id:string)=>request<import('@/types/spatial-comparison').AlignmentReview>(`/test-cases/${id}/alignment-review`);

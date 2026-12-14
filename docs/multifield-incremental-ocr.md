@@ -4,9 +4,9 @@ This upgrade starts from main `5e2f846b5838735d70b5f54f54818a7e084fc0be` (PR #13
 
 ## Execution and durability
 
-New submissions accept 1–80 Fields and 1–3 selected Pipelines: at most 240 logical units in one Job. Existing model configurations are retained. Image/PDF limits remain 2 MP, 10 MiB, 20 pages, default 140 DPI for new PDFs. No image downsampling or metric/model changes are introduced.
+New submissions accept 1–80 Fields and 1–5 selected Pipelines: at most 400 logical units in one Job (raised from 3 Pipelines / 240 units by the owner in V3.4; `MAX_JOB_*` in `backend/app/core/config.py`). Existing model configurations are retained. Image/PDF limits remain 2 MP, 10 MiB, 20 pages, default 140 DPI for new PDFs. No image downsampling or metric/model changes are introduced.
 
-The new 240-unit capacity belongs to the durable `/jobs` executor used by the UI. The old synchronous `/run` compatibility endpoint retains its previously supported 24-unit budget and explicitly directs larger callers to `/jobs` with HTTP409 before inference. This is not a limit on a durable Job and never asks a user to divide the 80-Field Job. It prevents bypassing the bounded executor through the old in-memory collector.
+The durable Job capacity (400 units since V3.4; 240 before) belongs to the durable `/jobs` executor used by the UI. The old synchronous `/run` compatibility endpoint retains its previously supported 24-unit budget and explicitly directs larger callers to `/jobs` with HTTP409 before inference. This is not a limit on a durable Job and never asks a user to divide the 80-Field Job. It prevents bypassing the bounded executor through the old in-memory collector.
 
 `IncrementalGlobalJob` executes Pipeline-first, then Field order. It holds one prediction/transport result at a time, closes the source image after execution, and uses a fresh SQLAlchemy Session for each durable transaction. The original worker Session does not load the case's growing result history. No database connection/transaction spans an external inference await.
 
@@ -42,7 +42,7 @@ That rejection path included approximately 11.8 MB of kernel TCP receive backlog
 
 Repeated leaf requests also rebuilt the same OpenSSL CA certificate store on every call. A controlled full-matrix diagnostic that changed only verified TLS-context reuse reduced peak from 412,729,344 to 395,911,168 bytes. The client now caches one verified CA context per process while preserving separate client/connection lifetimes, certificate validation and hostname checking. No certificate verification is disabled, and the context is not mutated after construction. Regression coverage verifies both the shared trust store and independent transport pools. Final acceptance uses the rebuilt application image without diagnostic monkeypatches.
 
-240 logical units are not 240 Gateway requests. For three detected regions per Field, three selected Pipelines plus a separate hidden prefill Pipeline require up to `80 × 4 × (1 DET + 3 REC) = 1280` leaf HTTP requests before retries. More regions can require more calls. Full resource workloads use an isolated local mock, not the live CDGS budget. Production acceptance must use a small synthetic workload.
+400 logical units are not 400 Gateway requests. For three detected regions per Field, five selected Pipelines plus a separate hidden prefill Pipeline require up to `80 × 6 × (1 DET + 3 REC) = 1920` leaf HTTP requests before retries. More regions can require more calls. Full resource workloads use an isolated local mock, not the live CDGS budget. Production acceptance must use a small synthetic workload.
 
 ## Verification and limitations
 

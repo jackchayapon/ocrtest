@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from app.core.errors import AppError
@@ -101,16 +102,21 @@ class PreviewService:
             from io import BytesIO
             return BytesIO(data)
 
-    async def response(self, document_id, page, request):
+    def _document(self, document_id, page):
         document = self.cases.repository.document(document_id)
-        selected = self.cases.page_number(document, page)
+        return document, self.cases.page_number(document, page)
+
+    async def response(self, document_id, page, request):
+        # The lookup may wait for a pooled database connection. It runs in the threadpool, not on
+        # the event loop: requests that hold the pool's connections need the loop to finish and
+        # return them, so waiting on the loop would stall every request until the pool timeout.
+        document, selected = await run_in_threadpool(self._document, document_id, page)
         source = await self.source(document, selected, request.app.state.image_lock)
         return PreviewResponse(source, request.app.state.preview_read_lock)
 
     async def metadata(self, document_id, page, request):
         from app.services.serializers import document_json
-        document = self.cases.repository.document(document_id)
-        selected = self.cases.page_number(document, page)
+        document, selected = await run_in_threadpool(self._document, document_id, page)
         if selected is None:
             return document_json(document)
         with await self.source(document, selected, request.app.state.image_lock) as source:

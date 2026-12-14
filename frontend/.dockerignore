@@ -17,4 +17,4 @@ coverage
 .idea
 .vscode
 AGENTS.md
-playwright.config.ts
+playwright*.config.ts
