@@ -9,16 +9,18 @@
    │ HTTPS 443  (HTTP 80 → redirect ไป 443)
    ▼
 [proxy: nginx]  ── port เดียวที่เปิดออกนอกเครื่อง
-   ├── /        → frontend:3000  (Next.js standalone, network ภายใน docker เท่านั้น)
-   └── /api/*   → backend:8000   (FastAPI/uvicorn 1 process, network ภายใน docker เท่านั้น)
+   ├── /                → redirect 302 ไป /iocrapp
+   ├── /iocrapp         → frontend:3000  (Next.js standalone basePath /iocrapp, network ภายใน docker เท่านั้น)
+   ├── /iocrapp/api/*   → backend:8000 /api/*  (FastAPI/uvicorn 1 process, network ภายใน docker เท่านั้น)
+   └── /healthz         → backend /api/health (health check ภายใน) · path อื่นนอก /iocrapp = 404
                      │
                      ├── postgres:5432 (PostgreSQL 18, network `db` แบบ internal — ไม่ publish, ไม่มีทางออกนอกเครื่อง)
                      ├── ออก HTTPS 443 → Model Gateway https://websolution.cdgs.co.th
                      └── ออก HTTPS 443 → External OCR Provider ที่ผู้ใช้บันทึกไว้ (เฉพาะ IP สาธารณะ)
 ```
 
-- Browser เรียก `/api` ที่ origin เดียวกับหน้าเว็บ (same origin) ไม่มี CORS preflight และไม่มี mixed content
-- Frontend ถูก build ด้วย `NEXT_PUBLIC_API_BASE_URL=""` จึงเรียก `/api/...` แบบ relative path ไม่มี URL ของ Railway/Vercel/localhost อยู่ใน bundle (ตรวจด้วย `deploy/scripts/verify.sh`)
+- Browser เรียก `/iocrapp/api` ที่ origin เดียวกับหน้าเว็บ (same origin) ไม่มี CORS preflight และไม่มี mixed content
+- Frontend ถูก build ด้วย `NEXT_PUBLIC_API_BASE_URL=""` และ `NEXT_PUBLIC_BASE_PATH=/iocrapp` (ค่าเดียวที่ใช้ทั้งแอป: `frontend/lib/base-path.ts`) จึงเรียก `/iocrapp/api/...` แบบ relative path ไม่มี URL ของ Railway/Vercel/localhost อยู่ใน bundle (ตรวจด้วย `deploy/scripts/verify.sh`)
 - Next.js ไม่ได้เรียก API ฝั่ง server ทุก API call เกิดใน browser จึงไม่ต้องให้ frontend container ต่อ backend ตรง
 
 ## 2. ตาราง Port
@@ -56,11 +58,13 @@
 
 | การตั้งค่า | ค่า | เหตุผล |
 |---|---|---|
-| `location /api/` → `http://ocrlab_backend` | ไม่ตัดและไม่เติม prefix | backend ประกาศ route ใต้ `/api` อยู่แล้ว (`proxy_pass` ไม่มี URI ต่อท้าย จึงส่ง path เดิม) |
-| `location /` → `http://ocrlab_frontend` | | หน้าเว็บ + `/_next/static` |
+| `location /iocrapp/api/` → `http://ocrlab_backend` | ตัด `/iocrapp` ออก | backend ประกาศ route ใต้ `/api` อยู่แล้ว (ไม่ใช้ FastAPI `root_path`) ตัดจาก request line ดิบ (`map $request_uri`) จึงส่ง encoding และ query string เดิม; Location `/api/...` จาก FastAPI ถูกแปลงกลับเป็น `/iocrapp/api/...` (`proxy_redirect`) |
+| `location = /iocrapp`, `location /iocrapp/` → `http://ocrlab_frontend` | ไม่ตัด prefix | หน้าเว็บ + `/iocrapp/_next/static` (Next.js basePath) |
+| `location = /` | 302 → `/iocrapp` (`absolute_redirect off`: Location เป็น path อย่างเดียว ใช้ได้หลัง proxy บริษัท) | |
+| `location /` (อื่นๆ) | 404 | ไม่เปิด `/api`, `/_next` หรือไฟล์ใดนอก context root |
 | `client_max_body_size` | `11m` | backend รับ 10 MiB + 64 KiB และตอบ 413 พร้อมข้อความของตัวเอง |
-| `proxy_read_timeout` / `proxy_send_timeout` (`/api/`) | 660 s | `MODEL_GATEWAY_TIMEOUT_SECONDS=600` + เผื่อ |
-| `proxy_read_timeout` (`/`) | 60 s | |
+| `proxy_read_timeout` / `proxy_send_timeout` (`/iocrapp/api/`) | 660 s | `MODEL_GATEWAY_TIMEOUT_SECONDS=600` + เผื่อ |
+| `proxy_read_timeout` (`/iocrapp`) | 60 s | |
 | Streaming (NDJSON ของ run-pages) | backend ส่ง `X-Accel-Buffering: no` | nginx จึงไม่ buffer stream ไม่ต้องปิด buffering ทั้ง location |
 | gzip | json, ndjson, js, css, svg | ตอบ test-case ขนาด ~0.9–2.8 MB → ~75 KB+ |
 | Forwarded headers | `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto` (คงค่าจาก proxy บริษัทถ้ามี) | |

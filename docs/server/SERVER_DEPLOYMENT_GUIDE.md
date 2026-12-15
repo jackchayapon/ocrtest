@@ -7,7 +7,7 @@ IT รับผิดชอบ: port บน host, URL/DNS, reverse proxy กล�
 
 | service | image | หน้าที่ | port | limit เริ่มต้น |
 |---|---|---|---|---|
-| `proxy` | `nginx:1.29-alpine` | same-origin: `/` → frontend, `/api/` → backend | publish เฉพาะตัวนี้ (`OCRLAB_HTTP_BIND:OCRLAB_HTTP_PORT`) | 128 MiB |
+| `proxy` | `nginx:1.29-alpine` | same-origin ใต้ context root `/iocrapp`: `/iocrapp` → frontend, `/iocrapp/api/` → backend `/api/`, `/` → redirect `/iocrapp` | publish เฉพาะตัวนี้ (`OCRLAB_HTTP_BIND:OCRLAB_HTTP_PORT`) | 128 MiB |
 | `frontend` | `ocrlab-frontend:<version>` (Next.js standalone) | หน้าเว็บ | 3000 ภายใน | 512 MiB |
 | `backend` | `ocrlab-backend:<version>` (uvicorn 1 process, uid 10001) | API + OCR job consumer + ไฟล์เอกสาร | 8000 ภายใน | 1 GiB, 2 CPU |
 | `postgres` | `postgres:18-alpine` (PostgreSQL 18.7) | ฐานข้อมูล | 5432 เฉพาะ network `db` (internal, ไม่ publish) | 1 GiB, 2 CPU |
@@ -68,7 +68,7 @@ Backend รอ postgres `healthy` ก่อน start แล้วรัน Alemb
 ```sh
 $dc up -d --build                 # postgres สร้าง DB ว่าง → backend รอ healthy → Alembic สร้างตาราง
 $dc ps                            # รอทุกตัว healthy
-sh deploy/scripts/verify.sh http://127.0.0.1:${OCRLAB_HTTP_PORT:-8080}
+sh deploy/scripts/verify.sh http://127.0.0.1:${OCRLAB_HTTP_PORT:-8080}/iocrapp
 ```
 
 ### 4.2 ติดตั้งพร้อมข้อมูลเดิม — restore dump (**ต้องทำก่อน backend start ครั้งแรก**)
@@ -84,7 +84,7 @@ $dc exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
     --no-owner --no-privileges --exit-on-error --single-transaction' < ocrlab-production.dump
 $dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt" -c "select version_num from alembic_version"'
 $dc up -d                                                # ที่เหลือ; backend ใช้ schema ที่ restore มา
-sh deploy/scripts/verify.sh http://127.0.0.1:${OCRLAB_HTTP_PORT:-8080}
+sh deploy/scripts/verify.sh http://127.0.0.1:${OCRLAB_HTTP_PORT:-8080}/iocrapp
 ```
 
 - `--no-owner --no-privileges`: dump จาก Neon เป็นของ role `neondb_owner` ซึ่งไม่มีบน server — ตารางจะเป็นของ `POSTGRES_USER` แทน
@@ -133,7 +133,7 @@ OCRLAB_VERSION=<v> docker compose -f docker-compose.prod.yml up -d --no-build
 
 ## 6. HTTPS / URL
 
-IT เป็นผู้ทำ (reverse proxy กลาง + TLS): ให้ proxy กลางชี้มาที่ `OCRLAB_HTTP_BIND:OCRLAB_HTTP_PORT` ส่ง `X-Forwarded-Proto: https`, รับ body ≥ 11 MB, timeout ≥ 660 s และไม่ buffer response ของ `/api/test-cases/*/run-pages`
+IT เป็นผู้ทำ (reverse proxy กลาง + TLS): ให้ proxy กลางชี้มาที่ `OCRLAB_HTTP_BIND:OCRLAB_HTTP_PORT` ส่ง path `/iocrapp/...` ต่อมาตามเดิม (ห้ามตัด prefix), ส่ง `X-Forwarded-Proto: https`, รับ body ≥ 11 MB, timeout ≥ 660 s และไม่ buffer response ของ `/iocrapp/api/documents/*/run-pages`
 ถ้าต้องให้ nginx ตัวนี้ทำ TLS เอง: ใช้ `deploy/nginx/ocrlab-tls.conf.example` แทน `ocrlab.conf` และเปิดบรรทัด mount cert / publish 443 ใน compose
 
 ## 7. สิ่งที่ไม่อยู่ใน image และ git

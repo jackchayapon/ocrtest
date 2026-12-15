@@ -36,7 +36,7 @@ version, because Compose uses one `OCRLAB_VERSION` for backend and frontend.
    set `OCRLAB_VERSION=<NEW>` in `.env`. Keep mode 600.
 7. **Restart**: `dc up -d --no-build --pull never` (recreates only changed services), then
    `dc ps` until 4/4 healthy.
-8. **Verify**: `sh deploy/scripts/verify.sh http://127.0.0.1:<port>` and the release-specific check.
+8. **Verify**: `sh deploy/scripts/verify.sh http://127.0.0.1:<port>/iocrapp` (before the /iocrapp release: without `/iocrapp`) and the release-specific check.
 9. **Rollback** (any failure in 7–8): restore the env files from step 2 (or revert the named lines),
    `OCRLAB_VERSION=<OLD>`, `git checkout --detach <OLD>`, `dc up -d --no-build --pull never`,
    `verify.sh`. The old images stay on the server until the owner removes them. Restore the
