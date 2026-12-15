@@ -153,11 +153,11 @@ def allowed_ip(address, development):
 
 def trusted_destination(settings, url):
     """(host, port, approved IPs) when url is exactly an operator-approved endpoint, else None."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
+    sent = httpx.URL(url)  # the request httpx sends: host, port and path after its normalization
+    if sent.scheme != "https" or not sent.host or sent.query or sent.fragment:
         return None
-    host, port = parts.hostname.lower(), parts.port or 443
-    addresses = trusted_internal_endpoints(settings.external_ocr_trusted_endpoints).get((host, port, parts.path))
+    host, port = sent.host, sent.port or 443
+    addresses = trusted_internal_endpoints(settings.external_ocr_trusted_endpoints).get((host, port, sent.raw_path.decode("ascii")))
     return (host, port, addresses) if addresses else None
 
 

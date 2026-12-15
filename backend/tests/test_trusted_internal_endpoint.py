@@ -166,3 +166,78 @@ def test_invalid_setting_stops_startup_and_providers_cannot_carry_it(tmp_path):
         Settings(_env_file=None, external_ocr_trusted_endpoints=f"{URL}=10.0.0.0/8")
     with pytest.raises(ValidationError):  # database/UI provider configs cannot add the allowlist
         Provider(name="OpenThai", endpoint=URL, external_ocr_trusted_endpoints=APPROVED)
+
+
+class WireStream(Stream):
+    """Completes TLS and records the HTTP/1.1 bytes httpx writes, then fails the read."""
+
+    async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        self.seen.update(sni=server_hostname, verify=ssl_context.verify_mode, wire=b"")
+        return self
+
+    def get_extra_info(self, info):
+        return None
+
+    async def write(self, buffer, timeout=None):
+        self.seen["wire"] += buffer
+
+    async def read(self, max_bytes, timeout=None):
+        raise httpcore.ReadError("test stops after the request was written")
+
+
+@pytest.mark.parametrize("endpoint", [URL, "https://WEBSOLUTION.cdgs.co.th:443/paddle/api/v1/openthai-text",
+                                      f"https://{HOST}/paddle/api/v1/./openthai-text",
+                                      f"https://{HOST}/paddle/api/v1/x/../openthai-text"])
+def test_match_uses_the_request_line_httpx_actually_sends(settings, network, monkeypatch, endpoint):
+    async def connect_tcp(self, host, port, *args, **kwargs):
+        network["connected"].append(host)
+        return WireStream(network["seen"])
+    monkeypatch.setattr(AutoBackend, "connect_tcp", connect_tcp)
+    settings.external_ocr_trusted_endpoints = APPROVED
+    network["answers"][HOST] = [IP]
+    assert call(settings, endpoint) == "EXTERNAL_UNAVAILABLE"
+    head = network["seen"]["wire"].split(b"\r\n\r\n")[0].split(b"\r\n")
+    assert network["connected"] == [IP] and network["seen"]["sni"] == HOST
+    assert head[0] == b"POST /paddle/api/v1/openthai-text HTTP/1.1"
+    assert b"Host: " + HOST.encode() in head
+
+
+@pytest.mark.parametrize("endpoint", [f"https://{HOST}/paddle//api/v1/openthai-text",
+                                      f"https://{HOST}/paddle/api/v1/openthai%2Dtext",
+                                      f"https://{HOST}./paddle/api/v1/openthai-text"])
+def test_other_encodings_of_the_path_or_host_are_not_trusted(settings, network, endpoint):
+    settings.external_ocr_trusted_endpoints = APPROVED
+    network["answers"][HOST] = [IP]
+    network["answers"][HOST + "."] = [IP]
+    assert call(settings, endpoint) == "EXTERNAL_UNAVAILABLE"
+    assert network["connected"] == []
+
+
+def managed(**changes):
+    return {"name": "OpenThai internal", "endpoint": URL, "auth_mode": "none", **changes}
+
+
+def test_public_api_and_database_cannot_set_or_widen_the_allowlist(client, network):
+    from app.db.models import ExternalProvider
+    from app.integrations.external_ocr import get_provider
+    settings = client.app.state.settings
+    for extra in ({"external_ocr_trusted_endpoints": APPROVED}, {"trusted_ips": [IP]}, {"allow_private": True}):
+        assert client.post("/api/external-providers", json=managed(**extra)).status_code == 422
+        assert client.post("/api/external-providers/validate", json=managed(**extra)).status_code == 422
+    created = client.post("/api/external-providers", json=managed())
+    assert created.status_code == 201, created.text  # a hostname endpoint may be saved ...
+    provider_id = created.json()["id"]
+    assert client.put("/api/external-providers/" + provider_id,
+                      json=managed(external_ocr_trusted_endpoints=APPROVED)).status_code == 422
+    assert settings.external_ocr_trusted_endpoints == ""
+    network["answers"][HOST] = [IP]
+    with pytest.raises(GatewayError) as error:  # ... but without the server setting it cannot connect
+        asyncio.run(ExternalClient(settings, get_provider(settings, provider_id)).request("test", b"png"))
+    assert error.value.code == "EXTERNAL_UNAVAILABLE" and network["connected"] == []
+    with client.app.state.database.session_factory() as session:  # a tampered stored config is rejected
+        record = session.get(ExternalProvider, provider_id)
+        record.config = {**record.config, "external_ocr_trusted_endpoints": APPROVED}
+        session.commit()
+    with pytest.raises(ValidationError):
+        get_provider(settings, provider_id)
+    assert settings.external_ocr_trusted_endpoints == "" and network["connected"] == []

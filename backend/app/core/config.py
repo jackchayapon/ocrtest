@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -60,7 +61,8 @@ def trusted_internal_endpoints(value):
                 or ip.is_multicast or ip.is_unspecified or ip.is_reserved
                 or (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip.is_site_local))):
             raise ValueError("Trusted endpoint address must be one private, non-loopback, non-link-local IP")
-        key = (parts.hostname.lower(), parts.port or 443, parts.path)
+        sent = httpx.URL(url)  # match what the HTTP client will send (case, default port, dot segments)
+        key = (sent.host, sent.port or 443, sent.raw_path.decode("ascii"))
         result[key] = result.get(key, frozenset()) | {ip}
     return result
 
