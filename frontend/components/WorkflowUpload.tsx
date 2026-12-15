@@ -3,6 +3,7 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import {useRouter} from "next/navigation";
 import type {Document} from "@/types";
 import * as api from "@/lib/api";
+import {BASE_PATH} from "@/lib/base-path";
 import DocumentUploader from "./DocumentUploader";
 import DocumentTypePicker from "./DocumentTypePicker";
 import WorkflowSteps,{workflowUrl} from "./WorkflowSteps";
@@ -51,7 +52,7 @@ export default function WorkflowUpload(){
   catch(e){setActionError(userError(e instanceof Error?e.message:"ดำเนินการไม่สำเร็จ"));}
   finally{pending.current=false;setOperation(null);setWaiting(null);}
  }
- function remember(d:Document){setDoc(d);setDocumentError("");window.history.replaceState(null,"",`/?document=${d.id}${d.document_type==="pdf"?`&page=${d.page_number??1}`:""}`);}
+ function remember(d:Document){setDoc(d);setDocumentError("");window.history.replaceState(null,"",`${BASE_PATH || "/"}?document=${d.id}${d.document_type==="pdf"?`&page=${d.page_number??1}`:""}`);}
  async function sendUpload(file:File){
   if(!limits)throw new Error("กำลังตรวจสอบขีดจำกัดการอัปโหลด");
   if(file.size>limits.max_upload_mb*1024*1024)throw new Error(`ไฟล์เกิน ${limits.max_upload_mb} MiB`);

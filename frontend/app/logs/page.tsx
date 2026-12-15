@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Copy, Info, AlertTriangle, CircleX } from "lucide-react";
 import { getLogs, getAnalyticsPipelines, type AppLog } from "@/lib/api";
+import { BASE_PATH } from "@/lib/base-path";
 import type { AnalyticsPipeline } from "@/types";
 import { PageHeader, FilterBar, LoadingState, EmptyState } from "@/components/ConsoleUI";
 
@@ -38,7 +39,7 @@ export default function LogsPage() {
   function filter(key:string,value:string) {setOffset(0);setFilters(old=>({...old,[key]:value}));}
   function clear() {
     setFilters({});setOffset(0);setCaseId(null);
-    window.history.replaceState(null,"","/logs");setRevision(n=>n+1);
+    window.history.replaceState(null,"",`${BASE_PATH}/logs`);setRevision(n=>n+1);
   }
   async function copy(value:string) {
     try {await navigator.clipboard.writeText(value);setCopied("คัดลอกรหัสอ้างอิงแล้ว");}

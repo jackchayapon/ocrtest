@@ -1,9 +1,10 @@
 import { ReadCoordinator } from "@/lib/read-coordinator";
 import { t, userError } from "@/lib/i18n/th";
+import { BASE_PATH } from "@/lib/base-path";
 import type { Category, CategoryAnalytics, Document, EvaluationMode, GlobalField, MatrixRow, PipelineConfig, QueryFilters, RunResponse, TestCase, TestCaseInput } from "@/types";
 
-// Unset: the local backend. Empty: same origin (a reverse proxy serves /api beside the pages).
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
+// Unset: the local backend. Empty: same origin (a reverse proxy serves <context root>/api beside the pages).
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "") || BASE_PATH;
 
 export const saveFullImageAlignment=(id:string,data:{run_id:string;references:import('@/types/spatial-comparison').SpatialReference[];overrides:import('@/types/spatial-comparison').SpatialOverride[];confirmed_gt:boolean;text_only?:boolean;contract_version?:1|2;links?:import('@/types/spatial-comparison').SpatialLink[];extra_box_ids?:string[]})=>request<TestCase>(`/test-cases/${id}/full-image-alignment`,{method:'PUT',body:JSON.stringify(data)});
 export const getAlignmentReview=(id:string)=>request<import('@/types/spatial-comparison').AlignmentReview>(`/test-cases/${id}/alignment-review`);
@@ -207,7 +208,7 @@ export async function exportDataset(test_case_ids: string[]) {
 }
 export const cropUrl = (id: string, roi: import("@/types").ROI, page_number: number | null = null) => assetUrl(`/api/documents/${id}/crop?${new URLSearchParams(Object.entries({ ...roi, ...(page_number ? { page_number } : {}) }).map(([k, v]) => [k, String(v)]))}`);
 export async function loadSample(): Promise<File> {
-  const response = await fetch("/sample-document.png");
+  const response = await fetch(`${BASE_PATH}/sample-document.png`);
   if (!response.ok) throw new Error(t("The sample document could not be loaded."));
   return new File([await response.blob()], "sample-document.png", { type: "image/png" });
 }

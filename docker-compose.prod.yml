@@ -1,4 +1,5 @@
 # OCRLab on one server: nginx -> Next.js (pages) + FastAPI (/api) -> PostgreSQL (this stack);
+# served under the context root /iocrapp (frontend build arg, frontend healthcheck, deploy/nginx/ocrlab.conf);
 # OCR = the existing Model Gateway. Secrets live only in deploy/production.env and deploy/postgres.env.
 #   docker compose -f docker-compose.prod.yml up -d --build
 # Only the proxy publishes a port, on loopback by default (OCRLAB_HTTP_BIND). PostgreSQL is on an
@@ -61,15 +62,17 @@ services:
     build:
       context: ./frontend
       args:
-        # Empty = same origin: the browser calls /api on the address it loaded the pages from.
+        # Empty = same origin: the browser calls <context root>/api on the address it loaded the pages from.
         NEXT_PUBLIC_API_BASE_URL: ""
+        # Context root, baked into the bundle. Keep in step with deploy/nginx/ocrlab.conf and the healthcheck below.
+        NEXT_PUBLIC_BASE_PATH: /iocrapp
     image: ocrlab-frontend:${OCRLAB_VERSION:-local}
     networks: [app]
     restart: unless-stopped
     mem_limit: ${OCRLAB_FRONTEND_MEMORY:-512m}
     logging: *logging
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/iocrapp').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s
       timeout: 6s
       retries: 5

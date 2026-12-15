@@ -7,6 +7,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, FileImage, Loader2, Sparkles } from "lucide-react";
 import * as api from "@/lib/api";
+import { BASE_PATH } from "@/lib/base-path";
 import type {
   AutoROISuggestion,
   Category,
@@ -193,7 +194,7 @@ export default function TestingWorkspace({
     setNotice(null);
     setError(null);
     setSuggestions([]);
-    window.history.replaceState(null, "", "/");
+    window.history.replaceState(null, "", BASE_PATH || "/");
   }
 
   const upload = (file: File) =>
@@ -238,7 +239,7 @@ export default function TestingWorkspace({
       setGtTouched(false);
       if (testMode === "single") setCategoryCodes([]);
       setRegionMode(false);
-      window.history.replaceState(null, "", "/");
+      window.history.replaceState(null, "", BASE_PATH || "/");
       setNotice(
         t(
           "Page changed. Select a region and enter ground truth for this page. Saved tests remain in history.",
@@ -257,7 +258,7 @@ export default function TestingWorkspace({
           "Region changed. The next save creates a new test case; the previous case remains in history.",
         ),
       );
-      window.history.replaceState(null, "", "/");
+      window.history.replaceState(null, "", BASE_PATH || "/");
     }
     setRoi(next);
     setRoiSource(next ? source : "none");
@@ -290,7 +291,7 @@ export default function TestingWorkspace({
     saved = withKnownSource(saved, testCase);
     setTestCase(saved);
     setRuns(saved.runs);
-    window.history.replaceState(null, "", `/test/${saved.id}`);
+    window.history.replaceState(null, "", `${BASE_PATH}/test/${saved.id}`);
     return saved;
   }
 
