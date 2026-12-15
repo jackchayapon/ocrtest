@@ -1,5 +1,8 @@
+import ipaddress
+import re
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +28,41 @@ MAX_JOB_UNITS = 400
 JOB_FIELDS_CEILING = 240
 MAX_DETECTION_REGIONS = 128
 MAX_OCR_TEXT_CHARACTERS = 32768
+
+
+def trusted_internal_endpoints(value):
+    """Parse EXTERNAL_OCR_TRUSTED_ENDPOINTS: operator-approved private destinations.
+
+    Entries are separated by commas or whitespace; each is ``https://host[:port]/exact/path=IP``
+    (one address, optionally written /32 or /128). Only that scheme, hostname, port and path may
+    connect, and only when every DNS answer is one of the listed addresses for it. Empty = none:
+    every external provider stays limited to public addresses. Returns
+    {(host, port, path): frozenset(ip_address)}; raises ValueError on anything else.
+    """
+    result = {}
+    for entry in re.split(r"[\s,]+", value.strip()) if value.strip() else []:
+        url, sep, address = entry.rpartition("=")
+        parts = urlsplit(url)
+        if (not sep or parts.scheme != "https" or not parts.hostname or parts.username or parts.password
+                or parts.query or parts.fragment or "\\" in url or "%" in url
+                or any(ord(char) <= 32 or ord(char) >= 127 for char in url)
+                or not parts.path.startswith("/") or ".." in parts.path.split("/")):
+            raise ValueError("Trusted endpoint must be https://host[:port]/exact/path=IP")
+        try:
+            ipaddress.ip_address(parts.hostname)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("Trusted endpoint must use a hostname (TLS verifies that name)")
+        network = ipaddress.ip_network(address, strict=True)
+        ip = network.network_address
+        if (network.num_addresses != 1 or not ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_multicast or ip.is_unspecified or ip.is_reserved
+                or (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip.is_site_local))):
+            raise ValueError("Trusted endpoint address must be one private, non-loopback, non-link-local IP")
+        key = (parts.hostname.lower(), parts.port or 443, parts.path)
+        result[key] = result.get(key, frozenset()) | {ip}
+    return result
 
 
 class Settings(BaseSettings):
@@ -57,6 +95,8 @@ class Settings(BaseSettings):
     ocr_queue_capacity: int = Field(default=5, ge=1, le=20)
     external_ocr_providers: SecretStr = SecretStr("{}")
     external_ocr_development: bool = False
+    # Server environment only (never the UI or database). See trusted_internal_endpoints().
+    external_ocr_trusted_endpoints: str = ""
     external_ocr_encryption_keys: SecretStr = SecretStr("")
     _external_provider_sessions: object = PrivateAttr(default=None)
     _external_shared_quota: object = PrivateAttr(default=None)
@@ -70,6 +110,7 @@ class Settings(BaseSettings):
     def release_ceiling(self):
         for name, ceiling in WORKLOAD_LIMITS.items():
             setattr(self, name, min(getattr(self, name), ceiling))
+        trusted_internal_endpoints(self.external_ocr_trusted_endpoints)  # invalid value: startup error
         return self
 
     @property

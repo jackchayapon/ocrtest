@@ -18,7 +18,7 @@ import ijson
 from httpcore._backends.auto import AutoBackend
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-from app.core.config import MAX_DETECTION_REGIONS
+from app.core.config import MAX_DETECTION_REGIONS, trusted_internal_endpoints
 from app.core.errors import AppError
 from app.integrations.model_gateway import GatewayError, verified_tls_context
 from app.pipelines.normalizers import average, bounded_text, confidence, geometry
@@ -151,17 +151,39 @@ def allowed_ip(address, development):
     return public or (development and ip.is_loopback)
 
 
+def trusted_destination(settings, url):
+    """(host, port, approved IPs) when url is exactly an operator-approved endpoint, else None."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
+        return None
+    host, port = parts.hostname.lower(), parts.port or 443
+    addresses = trusted_internal_endpoints(settings.external_ocr_trusted_endpoints).get((host, port, parts.path))
+    return (host, port, addresses) if addresses else None
+
+
+def _plain(address):
+    ip = ipaddress.ip_address(address)
+    return (ip.ipv4_mapped or ip) if ip.version == 6 else ip
+
+
 class PinnedBackend(httpcore.AsyncNetworkBackend):
-    def __init__(self, development):
+    def __init__(self, development, trusted=None):
         self.development = development
+        self.trusted = trusted  # (host, port, frozenset of IPs) for one approved internal endpoint
         self.backend = AutoBackend()
+
+    def _allowed(self, host, port, addresses):
+        if self.trusted and (str(host).lower(), port) == self.trusted[:2]:
+            # Approved internal endpoint: every DNS answer must be one of its listed IPs.
+            return all(_plain(ip) in self.trusted[2] for ip in addresses)
+        return all(allowed_ip(ip, self.development) for ip in addresses)
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
         try:
             answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
                 host, port, type=socket.SOCK_STREAM), timeout or 10)
             addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
-            if not addresses or any(not allowed_ip(ip, self.development) for ip in addresses):
+            if not addresses or not self._allowed(host, port, addresses):
                 raise httpcore.ConnectError("External destination is blocked")
             # Connect to the validated IP itself. HTTP Host and TLS SNI remain
             # the approved hostname. No second DNS lookup can rebind this socket.
@@ -180,11 +202,11 @@ class ExternalClient:
     def __init__(self, settings, provider):
         self.settings, self.provider = settings, provider
 
-    def client(self):
+    def client(self, trusted=None):
         transport = httpx.AsyncHTTPTransport(verify=verified_tls_context(), retries=0)
         # Pinned to httpx0.28/httpcore1.0. Integration tests exercise this path
         # over a real local TCP socket as well as transport-independent mocks.
-        transport._pool._network_backend = PinnedBackend(self.settings.external_ocr_development)
+        transport._pool._network_backend = PinnedBackend(self.settings.external_ocr_development, trusted)
         return httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False,
                                  timeout=httpx.Timeout(self.provider.timeout_seconds, connect=10))
 
@@ -221,10 +243,11 @@ class ExternalClient:
                 kwargs["files"] = {provider.image_field: ("crop.png", BytesIO(png), "image/png")}
             else:
                 kwargs["json"] = {provider.image_field: base64.b64encode(png).decode("ascii")}
+        trusted = trusted_destination(self.settings, url)
         started = time.perf_counter()
         status = None
         try:
-            async with asyncio.timeout(provider.timeout_seconds), self.client() as client:
+            async with asyncio.timeout(provider.timeout_seconds), self.client(trusted) as client:
                 async with client.stream(method, url, headers=headers, **kwargs) as response:
                     status = response.status_code
                     if status != 200:

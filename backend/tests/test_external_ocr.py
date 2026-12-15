@@ -42,7 +42,7 @@ def external(settings, monkeypatch):
     def handler(request):
         calls.append(request)
         return behavior["handler"](request)
-    monkeypatch.setattr(ExternalClient, "client", lambda self: httpx.AsyncClient(
+    monkeypatch.setattr(ExternalClient, "client", lambda self, trusted=None: httpx.AsyncClient(
         transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False))
     return behavior, calls
 
