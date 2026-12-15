@@ -49,8 +49,10 @@ test("the domain root redirects into the context root; /iocrapp and /iocrapp/ op
   const slash = await request.get(`${app}/`, { maxRedirects: 0 });
   expect([200, 308]).toContain(slash.status());
   if (slash.status() === 308) expect(slash.headers().location).toBe(root);
+  await page.goto(`${origin}/`); // the one request meant to start outside the context root
+  await expect(page).toHaveURL(app);
   const seen = watch(page);
-  for (const start of [`${origin}/`, app, `${app}/`]) {
+  for (const start of [app, `${app}/`]) {
     await page.goto(start);
     await expect(page).toHaveURL(app);
     await expect(page.getByRole("navigation", { name: "เมนูหลัก" })).toBeVisible();
@@ -84,8 +86,8 @@ test("menu and breadcrumb navigation stay inside the context root, query paramet
   const seen = watch(page);
   await page.goto(app);
   const menu = page.getByRole("navigation", { name: "เมนูหลัก" });
-  for (const [label, target] of [["ประวัติ", "/history"], ["เปรียบเทียบ", "/matrix"], ["Dataset", "/dataset"], ["ตั้งค่า Pipeline", "/settings/pipelines"], ["ทดสอบ OCR", ""]] as const) {
-    await menu.getByRole("link", { name: label }).first().click();
+  for (const [label, target] of [["ประวัติ", "/history"], ["เปรียบเทียบ", "/matrix"], ["Dataset", "/dataset"], ["Pipeline", "/settings/pipelines"], ["ทดสอบ OCR", ""]] as const) {
+    await menu.getByRole("link", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`^${app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${target}(\\?.*)?$`));
     await expect(page.getByRole("main")).toBeVisible();
   }
@@ -95,9 +97,12 @@ test("menu and breadcrumb navigation stay inside the context root, query paramet
   await page.getByRole("link", { name: "กลับไปหน้าเปรียบเทียบ" }).click();
   await expect(page).toHaveURL(`${app}/matrix?mode=detailed`);
   // A server-side redirect() keeps the context root and the query.
-  await page.goto(`${app}/analytics/categories?scope=all`);
+  const legacy = await page.request.get(`${app}/analytics/categories?include_archived=1&pipeline=p%201`, { maxRedirects: 0 });
+  expect(legacy.status()).toBe(307);
+  expect(legacy.headers().location).toBe(`${root}/matrix?view=by-type&pipeline=p+1&include_archived=1`);
+  await page.goto(`${app}/analytics/categories?include_archived=1`);
   await expect(page).toHaveURL(new RegExp(`^${app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/matrix\\?`));
-  expect(new URL(page.url()).searchParams.get("scope")).toBe("all");
+  expect(new URL(page.url()).searchParams.get("view")).toBe("by-type");
   await page.goBack();
   await page.goForward();
   await expect(page).toHaveURL(new RegExp(`${root}/matrix`));
@@ -122,6 +127,19 @@ test("unknown pages and API routes answer 404; nothing is served outside the con
   // FastAPI's trailing-slash redirect comes back inside the context root.
   const slash = await request.get(`${app}/api/pipelines/`, { maxRedirects: 0 });
   if (slash.status() >= 300 && slash.status() < 400) expect(slash.headers().location).toMatch(new RegExp(`^${root}/api/pipelines`));
+});
+
+test("the sample document (a public file fetched by hand) loads from inside the context root", async ({ page }) => {
+  const seen = watch(page);
+  await page.goto(app);
+  await expect(page.getByTestId("workload-limits")).toBeVisible();
+  const sample = page.waitForResponse((r) => r.url() === `${app}/sample-document.png`);
+  const uploaded = page.waitForResponse((r) => r.url() === `${app}/api/documents` && r.request().method() === "POST");
+  await page.getByRole("button", { name: "ใช้เอกสารตัวอย่าง", exact: true }).click();
+  expect((await sample).status()).toBe(200);
+  expect((await uploaded).status()).toBe(201);
+  await expect(page.getByAltText("เอกสารที่อัปโหลด")).toBeVisible();
+  expect(seen).toEqual({ outside: [], bad: [], errors: [] });
 });
 
 test("methods, query strings, headers and bodies reach FastAPI unchanged", async ({ request }) => {
@@ -261,14 +279,16 @@ test("PDF upload, page choice, streamed page run (NDJSON) and Dataset ZIP downlo
     // Dataset ZIP of what this test made (synthetic Ground Truth), downloaded by the browser.
     const samples = (await (await request.get(`${app}/api/dataset/samples?limit=200`)).json()).items as { id: string; source_available: boolean }[];
     const ready = samples.filter((s) => s.source_available).slice(0, 1);
-    if (ready.length) {
-      await page.goto(`${app}/dataset`);
-      await page.getByRole("checkbox", { name: `เลือก ${ready[0].id}`, exact: true }).check();
-      const exportZip = page.getByRole("button", { name: /^ส่งออก ZIP/ });
-      await expect(exportZip).toBeEnabled();
-      const [archive] = await Promise.all([page.waitForEvent("download"), exportZip.click()]);
-      expect(archive.suggestedFilename()).toBe("dataset.zip");
-    }
+    expect(ready).toHaveLength(1); // the image journey above confirmed Ground Truth
+    await page.goto(`${app}/dataset`);
+    await page.getByRole("checkbox", { name: `เลือก ${ready[0].id}`, exact: true }).check();
+    const exportZip = page.getByRole("button", { name: /^ส่งออก ZIP/ });
+    await expect(exportZip).toBeEnabled();
+    const [archive] = await Promise.all([page.waitForEvent("download"), exportZip.click()]);
+    expect(archive.suggestedFilename()).toBe("dataset.zip");
+    const zip = test.info().outputPath("context-root.zip");
+    await archive.saveAs(zip);
+    expect(fs.readFileSync(zip).subarray(0, 2).toString()).toBe("PK");
     expect(seen.outside).toEqual([]);
     expect(seen.bad).toEqual([]);
     expect(seen.errors).toEqual([]);
@@ -287,7 +307,7 @@ test("Pipeline Settings and External Providers work through the context root", a
   try {
     await page.goto(`${app}/settings/pipelines`);
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(page.getByRole("region", { name: "จัดการ External Providers" }).getByText(providerName)).toBeVisible();
+    await expect(page.getByRole("region", { name: "จัดการ External Providers" }).getByRole("button", { name: `แก้ไข Provider ${providerName}`, exact: true })).toBeVisible();
     const card = page.locator("section").filter({ has: page.getByRole("heading", { name, exact: true }) });
     await card.getByRole("button", { name: "แก้ไข", exact: true }).click();
     await page.getByLabel("ชื่อ Pipeline", { exact: true }).fill(`${name} renamed`);
